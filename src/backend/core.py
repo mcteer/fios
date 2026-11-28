@@ -55,9 +55,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Disposition", 'attachment; filename="handout.txt"')
         if status == 405:
             self.send_header("Allow", "GET")
-        self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(content)
+        try:
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(content)
+        except (BrokenPipeError, ConnectionResetError):
+            # A disconnected browser can recover committed receipts by key.
+            self.close_connection = True
 
     def do_GET(self):
         role = local_role(self.client_address[0], self.headers, self.server.server_port)

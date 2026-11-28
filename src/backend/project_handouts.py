@@ -84,6 +84,9 @@ class HandoutService:
         self.check = check
         self.policy = policy
         self.worker = Lock()
+        # Serialize receipt transactions with the approval worker. The policy
+        # call does not hold this lock, so reconnects can still read pending.
+        self.receipts = Lock()
         # Never replay an unknown checker call after a native restart.
         with self.chats.transaction() as db:
             db.execute("UPDATE content.project_approval_receipts SET state='failed' WHERE state='pending'")
@@ -113,7 +116,7 @@ class HandoutService:
             raise Rejected("invalid")
         project = data["project"]
         write = action in ("handout-approve", "handout-withdraw")
-        with self.chats.transaction(write=write) as db:
+        with self.receipts, self.chats.transaction(write=write) as db:
             self.projects.owned(db, owner, project)
             incarnation = self.chats.jobs.incarnation(db)
             if "incarnation" in data and identifier(data["incarnation"]) != incarnation:
@@ -194,7 +197,7 @@ class HandoutService:
         released = False
         try:
             while True:
-                with self.chats.transaction() as db:
+                with self.receipts, self.chats.transaction() as db:
                     self.expire(db)
                     row = db.execute("SELECT * FROM content.project_approval_receipts "
                                      "WHERE state='pending' ORDER BY position LIMIT 1").fetchone()
@@ -229,7 +232,7 @@ class HandoutService:
                 self.worker.release()
 
     def settle(self, row, state):
-        with self.chats.transaction() as db:
+        with self.receipts, self.chats.transaction() as db:
             self.expire(db)
             if not self.current(db, row):
                 state = "stale"

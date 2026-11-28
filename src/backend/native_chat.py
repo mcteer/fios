@@ -100,6 +100,9 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False):
             raise Rejected("invalid")
         if action == "pair-status":
             return scheduler.pair_status()
+        operation = action.removeprefix("project-") if project_action else None
+        if operation in HANDOUT_ACTIONS:
+            return handouts.handle(owner, operation, data, scheduler.dispatch.policy_revision)
         with scheduler.enrollment.lock, scheduler.jobs.transaction(write=False) as db:
             if rehearsal:
                 profiles = dict.fromkeys(ALIASES)
@@ -130,11 +133,8 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False):
                     aliases[alias] = dict(available=available, revision=revision, reason=reason)
                 return {"incarnation": scheduler.jobs.incarnation(db), "aliases": aliases}
         if project_action:
-            operation = action.removeprefix("project-")
             if operation in GENERATION_ACTIONS:
                 return generation.handle(owner, operation, data, policy)
-            if operation in HANDOUT_ACTIONS:
-                return handouts.handle(owner, operation, data, scheduler.dispatch.policy_revision)
             return projects.handle(owner, operation, data, policy)
         if action == "history":
             return store.history(owner, policy, data["before"])
