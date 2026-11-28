@@ -91,7 +91,9 @@ def verify_environment(engine, manifest, entry, executable_digest, *, paired=Fal
     launcher = digest_file(Path(__file__).with_name("native_executor.py"))
     adapter = digest_file(Path(__file__).with_name("inference.py"))
     identity = {"executable": executable_digest, "packages": expected,
-                "entry": entry, "launcher": launcher, "adapter": adapter}
+                "entry": entry, "launcher": launcher, "adapter": adapter,
+                "harness": {name: digest_file(Path(__file__).with_name(name))
+                            for name in ("harness.py", "requirements-harness.txt")}}
     if paired:
         identity["paired"] = {name: digest_file(Path(__file__).with_name(name)) for name in
                               ("paired_runtime.py", "jaccl_executor.py", "jaccl_transport.py",

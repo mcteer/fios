@@ -91,7 +91,7 @@ class Listener:
         while not self.stop.is_set():
             try:
                 conn, peer = self.socket.accept()
-            except TimeoutError:
+            except socket.timeout:
                 continue
             except OSError:
                 if self.stop.is_set():

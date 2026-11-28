@@ -141,7 +141,7 @@ def execute(path, work, *, watchdog=None):
             diagnostics["trial_measurement"]["timing"] = dict(
                 input_tokens=len(tokens), prefill_ms=max(1, int((first_token - prefill_started) * 1000)),
                 decode_ms=max(1, int((decoded_at - first_token) * 1000)) if count > 1 else 0)
-    return dict(answer=text if rank == 0 and work["expected"] is None else None,
+    return dict(answer=text if rank == 0 else None,
                 usage={"input": {"kind": "measured", "value": len(tokens)},
                        "output": {"kind": "measured", "value": count}},
                 diagnostics=diagnostics)

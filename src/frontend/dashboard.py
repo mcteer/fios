@@ -21,7 +21,7 @@ def state_label(host):
             "unknown": "Telemetry unavailable"}.get(host.get("enrollment"), STATES[host["state"]])
 
 
-def render(nodes, now, *, chat=False, pair=None):
+def render(nodes, now, *, chat=False, pair=None, operations=False):
     cards = []
     for host in nodes:
         sample = host["observation"]
@@ -56,6 +56,38 @@ def render(nodes, now, *, chat=False, pair=None):
         pair_card = (f"<section aria-label='Paired inference'><article><h2>Paired inference</h2>"
                      f"<p>{state} · {reason}</p><ul>{ranks}</ul></article></section>")
     count = sum(host["state"] == "reporting" for host in nodes)
+    operations_panel = ""
+    if operations:
+        hosts = "".join(
+            f'<fieldset data-host="{escape(host["id"])}" disabled><legend>{escape(host["id"])}</legend>'
+            '<p data-status>Waiting for reviewed capacity.</p>'
+            '<button data-action="drain" type="button">Drain</button> '
+            '<button data-action="unload" type="button">Unload model</button> '
+            '<button data-action="resume" type="button">Resume</button> '
+            '<span data-dependency-actions></span></fieldset>'
+            for host in nodes
+        )
+        operations_panel = ('<section aria-labelledby="operations-title"><article id="operations">'
+                            '<h2 id="operations-title">Cluster operations</h2>'
+                            '<p id="operations-feedback" role="status"></p>'
+                            f'{hosts}<fieldset id="operations-releases" data-release-host="fios-core" hidden disabled>'
+                            '<legend>fios-core signed releases</legend>'
+                            '<label for="release-selection">Release and expected predecessor</label> '
+                            '<select id="release-selection"></select> '
+                            '<button data-action="stage" type="button">Stage</button> '
+                            '<button data-action="apply" type="button">Apply</button> '
+                            '<button data-action="rollback" type="button">Roll back</button></fieldset>'
+                            '<fieldset id="studio-releases" hidden disabled><legend>Studio signed releases</legend>'
+                            '<label for="studio-release-host">Studio</label> <select id="studio-release-host"></select> '
+                            '<label for="studio-release-revision">Release ID</label> '
+                            '<input id="studio-release-revision" pattern="[a-f0-9]{64}" maxlength="64" required> '
+                            '<label for="studio-release-previous">Predecessor ID</label> '
+                            '<input id="studio-release-previous" pattern="[a-f0-9]{64}" maxlength="64" required> '
+                            '<button data-action="stage" type="button">Stage</button> '
+                            '<button data-action="apply" type="button">Apply</button> '
+                            '<button data-action="rollback" type="button">Roll back</button></fieldset>'
+                            '<h3>Last hour</h3><dl id="operations-metrics"></dl></article></section>'
+                            '<script src="/operations.js" defer></script>')
     return PAGE.substitute(cards="".join(cards), reporting=count, total=len(nodes),
-                           checked=timestamp(now), pair=pair_card,
+                           checked=timestamp(now), pair=pair_card, operations=operations_panel,
                            chat='<a href="/chat">Private chat</a>' if chat else "").encode()

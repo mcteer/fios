@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>local.fios.supervisor</string>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PYTHONPATH</key>
+        <string>REPLACE_ABSOLUTE_FIOS_SOURCE_PATH</string>
+        <key>FIOS_INVENTORY_ID</key>
+        <string>REPLACE_INVENTORY_ID</string>
+        <key>FIOS_OBSERVATIONS_DIR</key>
+        <string>REPLACE_ABSOLUTE_OBSERVATION_DIRECTORY</string>
+    </dict>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/homebrew/bin/python3</string>
+        <string>-B</string>
+        <string>-m</string>
+        <string>backend.host_agent</string>
+        <string>--node</string>
+        <string>REPLACE_INVENTORY_ID</string>
+        <string>--directory</string>
+        <string>REPLACE_ABSOLUTE_OBSERVATION_DIRECTORY</string>
+        <string>--watch</string>
+        <string>--recover-orbstack</string>
+        <string>--supervisor-state</string>
+        <string>REPLACE_PRIVATE_SUPERVISOR_DIRECTORY</string>
+        <string>--management-compose</string>
+        <string>REPLACE_ABSOLUTE_MANAGEMENT_COMPOSE_FILE</string>
+    </array>
+</dict>
+</plist>

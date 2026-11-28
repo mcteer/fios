@@ -25,7 +25,13 @@ printf '%s\n' 'Validating sudo on edge-b. Password characters are hidden.'
 /usr/bin/sudo -v
 /usr/bin/touch "$trial/link-armed"
 printf '%s\n' 'Armed. This terminal can stay open while the paired test starts.'
-while [ -d "$trial" ] && [ ! -f "$trial/link-ready" ]; do /bin/sleep 1; done
+seconds=0
+while [ -d "$trial" ] && [ ! -f "$trial/link-ready" ]; do
+  /bin/sleep 1
+  seconds=$((seconds + 1))
+  # Early arming can precede full-pack verification and native startup.
+  if [ "$((seconds % 30))" -eq 0 ]; then /usr/bin/sudo -n -v; fi
+done
 test -f "$trial/link-ready"
 trap '/usr/bin/sudo -n /sbin/ifconfig en5 up' EXIT
 trap 'exit 1' HUP INT TERM

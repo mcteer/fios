@@ -245,3 +245,36 @@ class PairedWorkerBarrierTests(unittest.TestCase):
         self.assertTrue(stopped.is_set())
         self.assertEqual(receipts, [dict(job="job", generation=1, epoch="epoch", grant="grant",
                                          result="failed", failure="transport_unavailable")])
+
+class HarnessTests(unittest.TestCase):
+    def test_exact_transcript_and_unknown_usage(self):
+        from agent.harness import run_text
+
+        messages = [
+            {"role": "system", "content": "Pinned instruction"},
+            {"role": "user", "content": "Earlier question"},
+            {"role": "assistant", "content": "Earlier answer"},
+            {"role": "user", "content": "  Follow-up  "},
+        ]
+        calls = []
+        usage = {"input": {"kind": "unknown"}, "output": {"kind": "measured", "value": 2}}
+
+        def generate(transcript):
+            calls.append(transcript)
+            return "Approved candidate", usage
+
+        self.assertEqual(run_text(messages, generate), ("Approved candidate", usage))
+        self.assertEqual(calls, [messages])
+
+    def test_native_failure_is_not_retried_or_replaced(self):
+        from agent.harness import run_text
+
+        calls = []
+
+        def unavailable(transcript):
+            calls.append(transcript)
+            raise Rejected("runtime_unavailable", 502)
+
+        with self.assertRaisesRegex(Rejected, "runtime_unavailable"):
+            run_text([{"role": "user", "content": "hello"}], unavailable)
+        self.assertEqual(len(calls), 1)

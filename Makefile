@@ -3,12 +3,18 @@ SPECIFY ?= .venv/bin/specify
 export NODE ?= fios-core
 PREVIEW_AGENT := local.fios.preview-telemetry
 
-.PHONY: check test enrollment-test enrollment-acceptance scheduling-test scheduling-acceptance chat-test chat-acceptance pair-test pair-acceptance moe-test moe-acceptance spec-tools spec-check sample agent dashboard dashboard-stop
+.PHONY: check test operations-test operations-acceptance enrollment-test enrollment-acceptance scheduling-test scheduling-acceptance chat-test chat-acceptance pair-test pair-acceptance moe-test moe-acceptance spec-tools spec-check sample agent dashboard dashboard-stop
 check: spec-check test
 	docker compose config --quiet
 
 test:
 	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests -v
+
+operations-test:
+	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests -p 'test_operations*.py' -v
+
+operations-acceptance:
+	PYTHONPATH=src:tests $(PYTHON) -B tests/macos/verify_operations.py
 
 enrollment-test:
 	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests -p 'test_*enrollment*.py' -v

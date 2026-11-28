@@ -2,16 +2,16 @@
 
 import argparse
 from contextlib import ExitStack
-import ctypes
 import json
 import os
 import re
 from pathlib import Path
+import platform
 import signal
 import socket
 import sqlite3
 import stat
-import struct
+import subprocess
 import sys
 import threading
 import time
@@ -21,22 +21,10 @@ from .heartbeat import Listener, json_object, snapshot_handler, worker_handler
 from . import job_protocol
 from .job_ledger import JobLedger
 from .machine_tls import context, management_address, verified_worker_leaf
-from .wire import read_until, timeout
+from .wire import peer_uid, read_until, timeout
 from .scheduler import Scheduler
 
 ADMIN_LIMIT = 8192
-
-
-def peer_uid(conn):
-    if hasattr(socket, "SO_PEERCRED"):
-        credentials = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
-        return struct.unpack("3i", credentials)[1]
-    uid, gid = ctypes.c_uint(), ctypes.c_uint()
-    getpeereid = ctypes.CDLL(None, use_errno=True).getpeereid
-    getpeereid.argtypes = (ctypes.c_int, ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint))
-    if getpeereid(conn.fileno(), ctypes.byref(uid), ctypes.byref(gid)):
-        raise OSError(ctypes.get_errno(), "Could not verify peer")
-    return uid.value
 
 
 def admin_handler(ledger, openssl, ca, operator, scheduler=None):
@@ -53,6 +41,13 @@ def admin_handler(ledger, openssl, ca, operator, scheduler=None):
                 result = ledger.status()
             elif isinstance(action, str) and action in job_protocol.OPERATOR_FIELDS:
                 result = job_protocol.operator(scheduler, action, data)
+            elif action == "operations-tariffs-import":
+                if scheduler is None or scheduler.operations is None:
+                    raise Rejected("operations_unavailable", 503)
+                if data.keys() != {"action", "entries"}:
+                    raise Rejected("invalid_tariffs")
+                result = {"installed": scheduler.operations.import_tariffs("admin", job_protocol.OWNER,
+                                                                          data["entries"])}
             elif action == "large-policy-check":
                 deadline = time.monotonic() + 33
                 if scheduler is None or scheduler.catalog is None or scheduler.dispatch is None:
@@ -242,13 +237,33 @@ def serve(args):
     if bool(args.chat_bridge_key) != bool(args.chat_bridge_port) or (
             args.chat_bridge_key and not args.inference_key):
         raise ValueError("The chat bridge requires an explicit key, port and inference configuration")
+    operations_key = getattr(args, "operations_bridge_key", None)
+    operations_port = getattr(args, "operations_bridge_port", None)
+    recovery_state = getattr(args, "operations_recovery_state", None)
+    host_keys = getattr(args, "operations_host_keys", None)
+    release_relay_keys = getattr(args, "operations_release_relay_keys", None)
+    release_args = tuple(getattr(args, "operations_" + name, None) for name in (
+        "release_root", "release_public_key", "release_key_digest", "management_compose"))
+    native_releases = getattr(args, "operations_native_release", ())
+    native_activator = getattr(args, "operations_native_activator", None)
+    if (operations_key is None) != (operations_port is None):
+        raise ValueError("The operations bridge requires an explicit key and port")
+    if operations_port is not None and not 1 <= operations_port <= 65535:
+        raise ValueError("Invalid operations bridge port")
+    if (recovery_state or host_keys or release_relay_keys or native_activator or any(release_args)) and not operations_key:
+        raise ValueError("Host operation configuration requires the private operations bridge")
+    if any(release_args) and not all(release_args):
+        raise ValueError("Managed releases require the private catalog, key, pin and approved Compose file")
+    if native_releases and not all(release_args):
+        raise ValueError("Native release roles require an installed release catalog")
     if args.pair_trials and not args.inference_key:
         raise ValueError("Paired trials require inference scheduling")
     with ExitStack() as stack:
         stack.enter_context(job_protocol.service_lock(directory))
         scheduler = None
         local_worker = None
-        chat_bridge = None
+        chat_bridge = operations_bridge = None
+        other_keys = []
         if args.inference_key:
             from agent.text_policy import LoopbackPolicy
             from .chat_dispatch import Dispatch
@@ -260,6 +275,7 @@ def serve(args):
             private_path(args.inference_key)
             with args.inference_key.open("rb") as key_file:
                 key = key_file.read(33)
+            other_keys.append(key)
             if len(key) != 32:
                 raise ValueError("Inference key must contain 32 random bytes")
             jobs = JobLedger(directory / "jobs.sqlite")
@@ -310,6 +326,7 @@ def serve(args):
                     bridge_secret = key_file.read(33)
                 if len(bridge_secret) != 32 or bridge_secret == key:
                     raise ValueError("Use an independent 32-byte chat bridge key")
+                other_keys.append(bridge_secret)
                 from .inventory import read_node
 
                 def inventory():
@@ -329,6 +346,83 @@ def serve(args):
                 scheduler = Scheduler(JobLedger(directory / "jobs.sqlite"), ledger)
             except (OSError, ValueError, sqlite3.Error):
                 print("scheduling unavailable", file=sys.stderr, flush=True)
+        if operations_key:
+            from .enrollment import private_path
+            from .native_chat import operations_handler
+
+            if scheduler is None and not args.inference_key and not args.synthetic_scheduling:
+                from .model_catalog import Catalog
+
+                # A host can be enrolled and maintained before it has an
+                # approved model. The catalog keeps synthetic jobs out.
+                jobs = JobLedger(directory / "jobs.sqlite")
+                scheduler = Scheduler(jobs, ledger, catalog=Catalog(jobs))
+            if scheduler is None or scheduler.operations is None:
+                raise ValueError("Migrate the job ledger before enabling operations")
+            private_path(operations_key)
+            with operations_key.open("rb") as key_file:
+                secret = key_file.read(33)
+            if len(secret) != 32 or secret in other_keys:
+                raise ValueError("Use an independent 32-byte operations bridge key")
+            scheduler.operations_directory = args.chat_observations
+            if host_keys:
+                from .operation_mailbox import load_key
+
+                private_path(host_keys, directory=True)
+                for node in STUDIOS:
+                    host_key = load_key(host_keys / (node + ".key"))
+                    if host_key in (secret, *other_keys, *scheduler.operation_keys.values()):
+                        raise ValueError("Use independent keys for each host operations relay")
+                    scheduler.operation_keys[node] = host_key
+            if release_relay_keys:
+                from .operation_mailbox import load_key
+
+                private_path(release_relay_keys, directory=True)
+                for node in STUDIOS:
+                    key = load_key(release_relay_keys / (node + ".key"))
+                    forbidden = (secret, *other_keys, *scheduler.operation_keys.values(), *scheduler.release_keys.values())
+                    if key in forbidden:
+                        raise ValueError("Use independent keys for each Studio release relay")
+                    scheduler.release_keys[node] = key
+            if recovery_state:
+                from .orbstack_recovery import RecoveryBudget
+
+                budget_path = recovery_state / "recovery.sqlite"
+                private_path(budget_path)
+                boot = subprocess.check_output(["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"],
+                                               text=True, timeout=3).strip()
+                scheduler.recovery_budget = RecoveryBudget(budget_path, boot)
+            if all(release_args):
+                from .release_activator import Activator, LocalReleases, ManagementImageAdapter, ReleaseCatalog
+
+                root, public_key, key_digest, compose = release_args
+                if not re.fullmatch(r"[a-f0-9]{64}", key_digest):
+                    raise ValueError("Expected a pinned release key digest")
+                platform_name = platform.machine()
+                catalog = ReleaseCatalog(root, public_key, key_digest, "fios-core", platform_name, 2)
+                boot = subprocess.check_output(["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"],
+                                               text=True, timeout=3).strip()
+                adapters = {"management-agent": ManagementImageAdapter(root, compose)}
+                for role in native_releases:
+                    from .native_release import LaunchdAdapter
+
+                    if role in adapters:
+                        raise ValueError("Duplicate native release role")
+                    adapters[role] = LaunchdAdapter(catalog, role, f"gui/{os.getuid()}")
+                activator = Activator(root, boot, adapters)
+                scheduler.releases = LocalReleases(catalog, activator)
+            if native_activator:
+                from .release_activator import LocalReleases
+                from .release_ipc import ReleaseClient
+
+                native = ReleaseClient(native_activator)
+                if scheduler.releases:
+                    scheduler.releases.add(native, native)
+                else:
+                    scheduler.releases = LocalReleases(native, native)
+            operations_bridge = Listener(("127.0.0.1", operations_port),
+                                         operations_handler(scheduler, secret), capacity=4)
+            stack.callback(operations_bridge.close)
         if endpoint.exists() or endpoint.is_symlink():
             if not stat.S_ISSOCK(endpoint.lstat().st_mode):
                 raise ValueError("Unexpected operator socket path")
@@ -346,9 +440,11 @@ def serve(args):
                             snapshot_handler(ledger, lambda: readings.address[1]), capacity=4)
         stack.callback(readings.close)
         listeners = (admin, readings, workers) + tuple(
-            listener for listener in (local_worker, chat_bridge) if listener is not None)
+            listener for listener in (local_worker, chat_bridge, operations_bridge) if listener is not None)
         for listener in listeners:
             listener.start()
+        from .host_agent import attest_readiness
+
         print(json.dumps({"worker_port": workers.address[1], "snapshot_port": readings.address[1]}),
               flush=True)
         next_sweep = time.monotonic()
@@ -359,6 +455,8 @@ def serve(args):
                 next_sweep = time.monotonic() + 1
                 try:
                     scheduler.sweep()
+                    attest_readiness()
+                    scheduler.reconcile_operations()
                 except sqlite3.Error:
                     # Requests also sweep and cannot grant work while storage fails.
                     ledger.count("job_store")
@@ -387,7 +485,19 @@ def main():
             p.add_argument("--policy-long-context", action="store_true")
             p.add_argument("--chat-bridge-key", type=Path)
             p.add_argument("--chat-bridge-port", type=int)
+            p.add_argument("--operations-bridge-key", type=Path)
+            p.add_argument("--operations-bridge-port", type=int)
+            p.add_argument("--operations-recovery-state", type=Path)
+            p.add_argument("--operations-host-keys", type=Path)
+            p.add_argument("--operations-release-relay-keys", type=Path)
+            p.add_argument("--operations-release-root", type=Path)
+            p.add_argument("--operations-release-public-key", type=Path)
+            p.add_argument("--operations-release-key-digest")
+            p.add_argument("--operations-management-compose", type=Path)
+            p.add_argument("--operations-native-release", action="append", default=[])
+            p.add_argument("--operations-native-activator", type=Path)
             p.add_argument("--chat-observations", type=Path, default=Path(".fios/observations"))
+    sub.add_parser("operations-tariffs-import").add_argument("schedule", type=Path)
     sub.add_parser("status")
     sub.add_parser("model-status")
     trial = sub.add_parser("model-trial")
@@ -435,7 +545,17 @@ def main():
                 parser.error("--socket is required")
             data = {"action": args.action}
             if args.action in job_protocol.OPERATOR_FIELDS:
-                data.update({key: getattr(args, key) for key in job_protocol.OPERATOR_FIELDS[args.action]})
+                data.update({key: getattr(args, key) for key in job_protocol.OPERATOR_FIELDS[args.action]
+                             if args.action != "operations-submit" or getattr(args, key) is not None})
+            elif args.action == "operations-tariffs-import":
+                from .enrollment import private_path
+
+                private_path(args.schedule)
+                with args.schedule.open("rb") as schedule:
+                    raw = schedule.read(ADMIN_LIMIT)
+                if len(raw) == ADMIN_LIMIT:
+                    raise ValueError("Tariff schedule exceeds its size limit")
+                data["entries"] = json.loads(raw)
             elif args.action == "large-model-register":
                 with args.manifest.open("rb") as manifest:
                     data["profile"] = json_object(manifest.read(ADMIN_LIMIT))

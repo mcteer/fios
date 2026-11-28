@@ -153,8 +153,8 @@ class PolicyServiceTests(unittest.TestCase):
                 self.send_header("Content-Length", str(len(decision)))
                 self.send_header("X-Fios-Policy-Revision", self.server.revision)
                 self.end_headers()
-                self.wfile.write(decision)
                 self.server.received = body["revision"]
+                self.wfile.write(decision)
 
         with HTTPServer(("127.0.0.1", 0), Service) as service:
             service.revision = "b" * 64

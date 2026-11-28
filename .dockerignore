@@ -20,3 +20,4 @@ src/frontend/**
 !src/frontend/chat.js
 !src/backend/management_agent.py
 !src/backend/local_access.py
+!src/frontend/operations.js

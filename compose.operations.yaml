@@ -1,0 +1,12 @@
+services:
+  core:
+    environment:
+      FIOS_OPERATIONS_PORT: "${FIOS_OPERATIONS_BRIDGE_PORT:?set the native operations bridge port}"
+      FIOS_OPERATIONS_KEY: /run/fios/operations.key
+    volumes:
+      - type: bind
+        source: "${FIOS_OPERATIONS_BRIDGE_KEY_FILE:?set the operations bridge key file}"
+        target: /run/fios/operations.key
+        read_only: true
+        bind:
+          create_host_path: false

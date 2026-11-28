@@ -4,9 +4,11 @@ import json
 import secrets
 
 from .enrollment import Rejected, STUDIOS
+from .inventory import read_services, valid_service_report
 from .job_ledger import ACTIVE, PROFILES, RESIDENT, encoded, identifier, integer, usage_counts
 from .moe_measurements import rank_phases
 from .moe_review import TrialReview
+from .operations import Operations
 from .pair_trial import PAIR_ONLY, digest, paired_rdma, recipe_name, recipes, transport_observation, trial_measurement
 
 LEASE = 15
@@ -34,12 +36,22 @@ class Scheduler:
         self.reviews = TrialReview(self.clock)
         self.epoch = secrets.token_hex(16)
         self.capacity = {}
+        self.service_reports = {}
+        self.operations_directory = None
+        self.recovery_budget = None
+        self.operation_keys = {}
+        self.release_keys = {}
+        self.releases = None
         self.challenges = {}
         self.cleaned = {}
         with self.enrollment.lock, self.jobs.transaction() as db:
+            self.operations = Operations(jobs) if Operations.installed(db) else None
             # Persist holds, but never reuse elapsed deadlines or grants after restart.
             for row in db.execute("SELECT * FROM jobs WHERE state IN ('preparing','running')").fetchall():
                 self.stop(db, row, "failed", "core_restart")
+            if self.operations:
+                for row in db.execute("SELECT slot FROM holds WHERE kind='unload'").fetchall():
+                    self.operations.settle_unload(db, row["slot"], succeeded=False)
             db.execute("UPDATE holds SET kind='cleanup',grant=NULL,session=NULL,epoch=NULL")
 
     def open_local_session(self):
@@ -94,6 +106,8 @@ class Scheduler:
         with self.enrollment.lock, self.jobs.transaction() as db:
             now, wall = self.clock(), self.wall()
             self.reviews.purge(db)
+            if self.operations:
+                self.operations.reconcile_drains(db)
             if self.catalog is not None:
                 rows = db.execute("SELECT * FROM jobs WHERE state IN ('queued','preparing','running')")
                 for row in rows.fetchall():
@@ -119,6 +133,8 @@ class Scheduler:
                 expired = now >= hold["lease"]
                 if hold["kind"] == "unload":
                     if lost or expired:
+                        if self.operations:
+                            self.operations.settle_unload(db, hold["slot"], succeeded=False)
                         db.execute("UPDATE holds SET kind='cleanup',grant=NULL WHERE slot=?",
                                    (hold["slot"],))
                     continue
@@ -128,6 +144,24 @@ class Scheduler:
                     outcome = "failed" if lost else "expired"
                     reason = "worker_changed" if lost else "lease_or_job_deadline"
                     self.stop(db, row, outcome, reason)
+
+    def reconcile_operations(self):
+        if self.operations and self.recovery_budget:
+            self.operations.retry_dependency(self.recovery_budget.retry)
+        if self.operations and self.operation_keys:
+            self.operations.expire_remote_retries()
+        if self.operations and self.releases:
+            def ready(slot, changed_at, component):
+                if component in ("native-worker", "mlx-runtime"):
+                    capacity = self.admission_capacity(slot)
+                    return capacity and capacity["received_wall"] > changed_at
+                report = read_services(self.operations_directory, slot, int(self.enrollment.wall()))
+                return (report and report["sampled_at"] > changed_at
+                        and report["services"].get("management-agent") == "ready"
+                        and report["services"].get("orbstack") == "ready")
+
+            invalidate = self.catalog.invalidate_runtime_promotions if self.catalog else None
+            self.releases.service(self.operations, fresh=ready, invalidate=invalidate)
 
     def set_capacity(self, slot, session, data):
         sample, _ = self.enrollment.observations.get(slot, (None, 0))
@@ -161,6 +195,7 @@ class Scheduler:
             raise Rejected("invalid")
         self.capacity[slot] = dict(session=session, sequence=seq, available=available,
                                    revision=revision, pressure=pressure, sampled_at=sampled, received=now,
+                                   received_wall=self.wall(),
                                    pair_capable=data.get("version") in (2, 3), large_revision=large_revision,
                                    single_capable=single_capable,
                                    expires=now + 30 - max(0, wall - sampled),
@@ -217,6 +252,10 @@ class Scheduler:
 
     def eligible(self, db, intent, *, check_holds=True):
         held = {row[0] for row in db.execute("SELECT slot FROM holds")} if check_holds else set()
+        if self.operations:
+            held.update(self.operations.draining(db))
+            if self.operations_directory:
+                held.update(slot for slot in ("fios-core", *STUDIOS) if not self.admission_capacity(slot))
         if intent["resource_class"] == "inference":
             profile = self.inference_profile(db, intent)
             if not profile:
@@ -253,6 +292,127 @@ class Scheduler:
                 fit.append((not warm, slot))
         count = PROFILES[intent["profile"]]
         return [slot for _, slot in sorted(fit)[:count]] if len(fit) >= count else []
+
+    def record_services(self, slot, session, sequence, report, receipt=None, release_receipt=None):
+        if not self.operations:
+            raise Rejected("operations_unavailable", 503)
+        sequence = integer(sequence, 1, 2**63 - 1)
+        now = int(self.enrollment.wall())
+        active, highest, _ = self.enrollment.sessions.get(slot, (None, 0, 0))
+        if session != active or sequence != highest or not valid_service_report(report, slot, now):
+            raise Rejected("stale_services", 409)
+        prior = self.service_reports.get(slot)
+        if prior and prior[:2] == (session, sequence):
+            if prior[2] != report:
+                raise Rejected("service_report_conflict", 409)
+        response = {}
+        if slot in self.operation_keys:
+            response = self.operations.remote_retry(slot, session, self.operation_keys[slot], receipt)
+        elif receipt is not None:
+            raise Rejected("forbidden", 403)
+        if slot in self.release_keys:
+            invalidate = self.catalog.invalidate_runtime_promotions if self.catalog else None
+            services = report["services"]
+            ready = self.fresh(slot)
+            ready_at = (min(ready["received_wall"], report["sampled_at"]) if ready and ready["pressure"] == "normal"
+                        and all(services.get(name) == "ready" for name in ("orbstack", "management-agent")) else None)
+            response.update(self.operations.remote_release(slot, session, self.release_keys[slot], release_receipt,
+                                                           ready_at=ready_at, invalidate=invalidate))
+        elif release_receipt is not None:
+            raise Rejected("forbidden", 403)
+        if not prior or prior[:2] != (session, sequence):
+            self.service_reports[slot] = (session, sequence, report, self.clock())
+        return response
+
+    def dependencies(self, slot):
+        if slot == "fios-core":
+            report = (read_services(self.operations_directory, slot, int(self.enrollment.wall()))
+                      if self.operations_directory else None)
+            return report["services"] if report else None
+        report = self.service_reports.get(slot)
+        if report and self.session(slot) == report[0] and self.clock() - report[3] < 10:
+            if valid_service_report(report[2], slot, int(self.enrollment.wall())):
+                return report[2]["services"]
+        return None
+
+    def admission_capacity(self, slot):
+        cap = self.fresh(slot)
+        if cap and self.operations_directory:
+            dependencies = self.dependencies(slot)
+            if (self.clock() - cap["received"] >= 10 or not dependencies
+                    or any(dependencies.get(name) != "ready" for name in ("orbstack", "management-agent"))):
+                return None
+        return cap
+
+    def resume_ready_at(self, slot, capacity):
+        if capacity and capacity["pressure"] == "normal" and self.clock() - capacity["received"] < 10:
+            return capacity["received_wall"]
+        if capacity is None and slot == "fios-core" and self.dispatch is None and self.operations_directory:
+            # An operations-only controller must be able to leave maintenance after its dependencies recover.
+            report = read_services(self.operations_directory, slot, int(self.enrollment.wall()))
+            if report:
+                services = report["services"]
+                if (all(services.get(name) == "ready" for name in ("orbstack", "management-agent"))
+                        and services.get("preview", "ready") == "ready"):
+                    return report["sampled_at"]
+        return None
+
+    def operations_status(self):
+        if not self.operations:
+            raise Rejected("operations_unavailable", 503)
+        with self.enrollment.lock:
+            observations = {}
+            for slot in ("fios-core", *STUDIOS):
+                report = self.capacity.get(slot)
+                fresh = self.fresh(slot)
+                ready = self.admission_capacity(slot)
+                dependencies = self.dependencies(slot)
+                if fresh and self.clock() - fresh["received"] >= 10:
+                    fresh = None
+                observations[slot] = {
+                    "last_report_at": report["received_wall"] if report else None,
+                    "fresh": fresh is not None,
+                    "available_bytes": fresh["available"] if fresh else None,
+                    "resident_revision": fresh["revision"] if fresh else None,
+                    "pressure": fresh["pressure"] if fresh else None,
+                    "dependencies": dependencies,
+                    "retryable": ([name for name, state in dependencies.items() if state == "recovery_exhausted"]
+                                  if dependencies and (slot in self.operation_keys or
+                                                       (slot == "fios-core" and self.recovery_budget)) else []),
+                    "dispatch_ready": ready is not None,
+                    "ready_at": self.resume_ready_at(slot, ready),
+                }
+            return self.operations.snapshot("admin", observations=observations)
+
+    def operate(self, role, actor, request):
+        if not self.operations:
+            raise Rejected("operations_unavailable", 503)
+        with self.enrollment.lock:
+            slot = request.get("host")
+            capacity = self.admission_capacity(slot) if isinstance(slot, str) else None
+            verb = request.get("verb")
+            ready_at = self.resume_ready_at(slot, capacity) if verb == "resume" or capacity else None
+            unload = None
+            retry_state = None
+            retry_session = None
+            if capacity and ready_at is not None and verb == "unload":
+                unload = (capacity["session"], secrets.token_hex(16), self.epoch,
+                          self.clock() + LEASE, capacity["revision"])
+            local_recovery = slot == "fios-core" and self.recovery_budget
+            studio_recovery = isinstance(slot, str) and slot in self.operation_keys
+            if (local_recovery or studio_recovery) and request.get("verb") == "retry-dependency":
+                service = request.get("service")
+                if isinstance(service, str):
+                    retry_state = (self.dependencies(slot) or {}).get(service)
+                    if studio_recovery:
+                        retry_session = self.session(slot)
+            studio_release = isinstance(slot, str) and slot in self.release_keys and self.session(slot) is not None
+            if studio_release and request.get("verb") in ("stage", "apply", "rollback"):
+                retry_session = self.session(slot)
+            return self.operations.submit(role, actor, request, ready_at=ready_at, unload=unload,
+                                          retry_state=retry_state, session=retry_session,
+                                          release_enabled=studio_release
+                                          or (slot == "fios-core" and self.releases is not None))
 
     def pair_status(self):
         """Return bounded operator diagnostics without conversation or lease identifiers."""
@@ -354,7 +514,9 @@ class Scheduler:
             self.allocate(db, slot, pair_capable=pair_capable, large_capable=large_capable)
             hold = db.execute("SELECT * FROM holds WHERE slot=?", (slot,)).fetchone()
             cap = self.fresh(slot)
-            if hold is None and cap["revision"] and self.clock() - cap["idle"] >= IDLE:
+            draining = self.operations.draining(db) if self.operations else set()
+            if (hold is None and slot not in draining and cap["revision"]
+                    and self.clock() - cap["idle"] >= IDLE):
                 db.execute("INSERT INTO holds(slot,session,grant,epoch,lease,kind,revision) "
                            "VALUES (?,?,?,?,?,'unload',?)",
                            (slot, session, secrets.token_hex(16), self.epoch,
@@ -446,6 +608,8 @@ class Scheduler:
                 or (held["kind"] == "unload" and cap["revision"] is not None)):
             raise Rejected("cleanup_required", 409)
         db.execute("DELETE FROM holds WHERE slot=?", (slot,))
+        if self.operations and held["kind"] == "unload":
+            self.operations.settle_unload(db, slot, succeeded=True)
         # A restored snapshot cannot identify newer work on either slot. Admit
         # nothing until both independently establish that their executor is clean.
         if self.jobs.restoring(db) and not db.execute("SELECT 1 FROM holds").fetchone():
@@ -630,6 +794,8 @@ class Scheduler:
                     raise Rejected("unpublished", 409)
             receipts[slot] = settlement
             db.execute("UPDATE jobs SET receipts=? WHERE id=?", (encoded(receipts), job))
+            if self.operations and not trial and row["reporter"] == slot:
+                self.operations.record_usage(db, row, settlement["usage"])
             if not trial and not paired and row["reporter"] == slot:
                 db.execute("UPDATE jobs SET usage=? WHERE id=?", (encoded(settlement["usage"]), job))
             if settlement["result"] == "failed":

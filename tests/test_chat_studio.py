@@ -108,7 +108,18 @@ class StudioChatTests(unittest.TestCase):
             self.catalog.change("paired-coding", None, profile.revision)
         self.catalog.change("paired-coding", None, profile.revision, synthetic=True)
 
-        for idx, order in enumerate(((a, b), (b, a)), start=1):
+        operations = self.scheduler.operations
+        initial = self.now
+        initial_elapsed = self.elapsed
+        first_rate = dict(profile=profile.revision, version="first", start=initial + 5,
+                          currency="USD", input="0.01", output="0")
+        second_rate = first_rate | dict(version="second", start=initial + 22, input="0.02")
+        operations.import_tariffs("admin", "operator", [first_rate, second_rate])
+        for idx, (order, offset) in enumerate((((a, b), 0), ((b, a), 11), ((a, b), 22)), start=1):
+            self.now = initial + offset
+            self.elapsed = initial_elapsed + offset
+            for client in self.clients.values():
+                self.assertTrue(client.report(self.observe))
             cid = self.store.create("owner", f"paired-{idx}")
             job = self.store.submit("owner", cid, self.jobs.context(), f"turn-{idx}", None,
                                     "paired-coding", TASKS[0].prompt, False)["job"]
@@ -139,17 +150,74 @@ class StudioChatTests(unittest.TestCase):
                     "transfers": [dict(id="forward", count=2, transport="rdma", direction=direction)],
                 })
                 if slot == a:
-                    receipt["usage"] = {"output": {"kind": "measured", "value": 18}}
+                    receipt["usage"] = {"input": {"kind": "measured", "value": 10},
+                                        "output": {"kind": "measured", "value": 18}}
                 jobs(slot, "finish", receipt)
                 jobs(slot, "finish", receipt)
                 view = self.store.read("owner", cid, profile.document()["policy"])
                 self.assertEqual(view["turns"][0]["answer"], answer if position else "")
                 self.assertEqual(self.jobs.get("owner", job)["usage"] is None, position == 0)
+                totals = operations.snapshot("admin")["usage"]
+                self.assertEqual(totals["tokens"]["input"]["measured"], (idx - int(position == 0)) * 10)
             for slot in devices:
                 stop = jobs(slot, "poll", {})
                 jobs(slot, "capacity", self.capacity(idx * 2))
                 jobs(slot, "cleaned", dict(challenge=stop["challenge"], sequence=idx * 2,
                                            disposition="quiescent"))
+        from backend.operations import Operations
+
+        usage = Operations(JobLedger(self.jobs.path, wall=lambda: self.now)).snapshot("admin")["usage"]
+        self.assertEqual(usage["attempts"], 3)
+        self.assertEqual(usage["unpriced_attempts"], 1)
+        self.assertEqual([(cost["version"], cost["currency"], cost["amount"]) for cost in usage["costs"]],
+                         [("first", "USD", "0.10"), ("second", "USD", "0.20")])
+
+    def test_runtime_change_withdraws_affected_profiles_and_preserves_unrelated_aliases(self):
+        mini = Profile.parse(dict(alias="general-chat", host_class="m4-pro-mini",
+                                  artifact="1" * 64, engine="2" * 64, template="3" * 64,
+                                  policy="d" * 64, evaluation="e" * 64, license="Apache-2.0",
+                                  context=1024, output=64, settings={"temperature": 0}))
+        self.catalog.record(mini, dict(slot="fios-core", peak_bytes=512, passed=True, synthetic=True))
+        self.catalog.change("general-chat", None, mini.revision, synthetic=True)
+        with self.jobs.transaction() as db:
+            self.assertIsNotNone(self.catalog.active(db, "coding"))
+            self.catalog.invalidate_runtime_promotions(db, "studio-a")
+        with self.jobs.transaction(write=False) as db:
+            self.assertIsNone(self.catalog.active(db, "coding"))
+            self.assertEqual(self.catalog.active(db, "general-chat")["revision"], mini.revision)
+
+    def test_studio_release_commands_and_receipts_cross_the_enrolled_tls_channel(self):
+        from backend.host_agent import publish_document
+        from backend.operation_mailbox import read_frame, sign
+        from backend.release_mailbox import RECEIPT
+
+        host, other = "studio-a", "studio-b"
+        self.scheduler.release_keys = {host: b"z" * 32, other: b"w" * 32}
+        reporter = self.clients[host]
+        request_dir = self.jobs.path.parent / "release-requests"
+        receipt_dir = self.jobs.path.parent / "release-receipts"
+        request_dir.mkdir(mode=0o700)
+        receipt_dir.mkdir(mode=0o700)
+        reporter.release_relay = (request_dir, receipt_dir)
+        request = dict(incarnation=self.jobs.context(), key="stage", host=host, generation=0,
+                       verb="stage", revision="a" * 64, previous="b" * 64)
+        operation = self.scheduler.operate("admin", "operator", request)
+        report = dict(version=1, node=host, sampled_at=self.now, services=dict(orbstack="ready"))
+        reporter.report_services(report)
+        frame = read_frame(request_dir / "release-command.json")
+        self.assertEqual(frame["data"]["operation"], operation["id"])
+        self.assertEqual(frame["data"]["session"], reporter.session)
+        signed = sign(RECEIPT, frame["data"] | dict(phase="staged", component="management-agent"),
+                      self.scheduler.release_keys[host])
+        forged = dict(version=1, node=other, session=self.clients[other].session,
+                      sequence=self.clients[other].sequence, release_receipt=signed,
+                      report=report | dict(node=other))
+        status, reply = self.clients[other].request("/v1/jobs/services", forged)
+        self.assertEqual(status, 403)
+        self.assertEqual(json.loads(reply)["reason"], "release_identity")
+        publish_document(receipt_dir, "release-receipt.json", signed)
+        reporter.report_services(report)
+        self.assertEqual(self.scheduler.operations.lookup("admin", operation["id"])["reason"], "release_staged")
 
     def test_native_pair_worker_keeps_chat_content_on_the_reporter_channel(self):
         self.scheduler.cancel("owner", self.job)

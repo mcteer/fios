@@ -7,10 +7,12 @@ from pathlib import Path
 
 from .enrollment import Ledger, Rejected, private_path
 from .job_ledger import JobLedger, identifier, integer
+from .operations import RELEASE_VERBS
 
 WORKER_FIELDS = {
     "capacity": {"sequence", "sampled_at", "available_bytes", "resident_revision"},
     "poll": set(),
+    "services": {"sequence", "report"},
     "ready": {"job", "generation", "grant", "epoch"},
     "renew": {"job", "generation", "grant", "epoch"},
     "cleaned": {"challenge", "sequence", "disposition"},
@@ -21,6 +23,10 @@ WORKER_ROUTES = {f"/v1/jobs/{action}": action for action in WORKER_FIELDS}
 OWNER = "local-operator"
 TRIAL_OWNER = "local-pair-trial"
 OPERATOR_FIELDS = {
+    "operations-status": (),
+    "operations-releases": (),
+    "operations-submit": ("incarnation", "key", "host", "generation", "verb", "revision", "previous", "service"),
+    "operations-get": ("operation",),
     "job-context": (),
     "job-submit": ("incarnation", "key", "profile", "tokens", "deadline"),
     "job-get": ("job",),
@@ -36,13 +42,13 @@ OPERATOR_FIELDS = {
 
 
 @contextmanager
-def service_lock(directory):
-    """Serialize the live listeners and offline ledger replacement."""
+def service_lock(directory, filename="service.lock"):
+    """Serialize processes opening the same private service lock."""
     private_path(directory, directory=True)
-    descriptor = os.open(directory / "service.lock",
+    descriptor = os.open(directory / filename,
                          os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
-        private_path(directory / "service.lock")
+        private_path(directory / filename)
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
     finally:
@@ -79,11 +85,13 @@ def cli(sub):
         for field in fields:
             if field == "cursor":
                 parser.add_argument("--cursor", type=int, default=0)
+            elif name == "operations-submit" and field in ("revision", "previous", "service"):
+                parser.add_argument(f"--{field}")
             elif field == "job":
                 parser.add_argument("job")
             else:
                 parser.add_argument(f"--{field}", required=True,
-                                    type=int if field in ("tokens", "deadline", "approval") else str)
+                                    type=int if field in ("tokens", "deadline", "approval", "generation") else str)
 
 
 def operator(scheduler, action, data):
@@ -91,8 +99,27 @@ def operator(scheduler, action, data):
         raise Rejected("scheduling_unavailable", 503)
     fields = OPERATOR_FIELDS[action]
     required = {"action", *fields}
+    if action == "operations-submit":
+        verb = data.get("verb")
+        if verb not in ("unload", *RELEASE_VERBS):
+            required.remove("revision")
+        if verb not in RELEASE_VERBS:
+            required.remove("previous")
+        if verb != "retry-dependency":
+            required.remove("service")
     if data.keys() != required and not ("cursor" in required and data.keys() == required - {"cursor"}):
         raise Rejected("invalid")
+    if action.startswith("operations-"):
+        if scheduler.operations is None:
+            raise Rejected("operations_unavailable", 503)
+        if action == "operations-status":
+            return scheduler.operations_status()
+        if action == "operations-releases":
+            return {"releases": scheduler.releases.options if scheduler.releases else [],
+                    "studio_hosts": sorted(scheduler.release_keys)}
+        if action == "operations-get":
+            return scheduler.operations.lookup("admin", data["operation"])
+        return scheduler.operate("admin", OWNER, {key: data[key] for key in fields if key in data})
     scheduler.sweep()
     jobs = scheduler.jobs
     if action == "large-review-page":
@@ -150,6 +177,8 @@ def worker_operation(scheduler, operation, node, data, *, local_peer=False):
     if operation == "capacity" and large_capable:
         required |= {"large_revision", "single_capable"}
     fields = data.keys()
+    if operation == "services":
+        fields = fields - {"receipt", "release_receipt"}
     if operation == "finish":
         fields = fields - ({"usage", "transport_evidence", "trial_measurement", "failure"} if pair_capable else {"usage"})
         if large_capable:
@@ -167,6 +196,11 @@ def worker_operation(scheduler, operation, node, data, *, local_peer=False):
                 return scheduler.local_capacity(session, {key: data[key] for key in
                                                 required - {"version", "node", "session"}})
             return scheduler.set_capacity(node, session, data)
+        if operation == "services":
+            if local_peer:
+                raise Rejected("forbidden", 403)
+            return scheduler.record_services(node, session, data["sequence"], data["report"],
+                                             data.get("receipt"), data.get("release_receipt"))
         dispatch = getattr(scheduler, "dispatch", None)
         transaction = (dispatch.conversations.transaction if dispatch is not None
                        and (operation == "finish" or (large_capable and operation == "poll"))

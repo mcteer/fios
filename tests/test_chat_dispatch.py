@@ -1,7 +1,9 @@
 """Test single-host placement against promoted revisions and actual leases."""
 
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
+from threading import Barrier
 import unittest
 
 from backend.conversations import ConversationStore
@@ -119,6 +121,30 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(thread["turns"][0]["answer"], "An index lets SQLite skip rows.")
         with self.assertRaisesRegex(Rejected, "fenced"):
             payload("append", sequence=0, data=answer)
+
+    def test_mini_drain_and_local_admission_serialize(self):
+        self.trial()
+        self.observe(1)
+        job = self.submit()
+        request = dict(incarnation=self.jobs.context(), key="mini-drain", host="fios-core", generation=0, verb="drain")
+        start = Barrier(2)
+
+        def compete(action):
+            start.wait(timeout=2)
+            return action()
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            poll = workers.submit(compete, self.poll)
+            drain = workers.submit(compete, lambda: self.scheduler.operate("admin", "operator", request))
+            grant, operation = poll.result(timeout=2), drain.result(timeout=2)
+        if grant["action"] == "prepare":
+            self.assertEqual(grant["job"], job)
+            self.assertEqual(operation["reason"], "waiting_for_cleanup")
+        else:
+            self.assertEqual(grant["action"], "wait")
+            self.assertEqual(self.jobs.get("owner", job)["slots"], [])
+            self.assertEqual(operation["reason"], "drained")
+        self.assertTrue(self.scheduler.operations_status()["hosts"]["fios-core"]["draining"])
 
     def test_browser_turn_without_an_attachment_expires_before_the_job_deadline(self):
         self.trial()
