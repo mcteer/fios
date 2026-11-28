@@ -21,3 +21,5 @@ src/frontend/**
 !src/backend/management_agent.py
 !src/backend/local_access.py
 !src/frontend/operations.js
+!src/frontend/projects.html
+!src/frontend/projects.js

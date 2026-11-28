@@ -17,6 +17,8 @@ OPERATIONS = {
     "prompt": GRANT | {"cursor"},
     "append": GRANT | {"sequence", "data"},
     "publish": GRANT | {"frames"},
+    "project-options": GRANT | {"cursor"},
+    "project-fit": GRANT | {"count"},
 }
 
 
@@ -35,7 +37,10 @@ class Dispatch:
 
         def authorize(db, _row=None):
             authorize_peer()
-            return self.scheduler.authorize_payload(db, slot, session, data)
+            profile = self.scheduler.authorize_payload(db, slot, session, data)
+            from .project_generation import current
+            current(db, data["job"])
+            return profile
 
         if operation == "publish":
             with lock, self.conversations.transaction(write=False) as db:
@@ -64,6 +69,9 @@ class Dispatch:
                                        authorize_final, lock=lock, transcript=json.loads(snapshot))
             return {"accepted": True}
 
+        if operation in ("project-options", "project-fit"):
+            return self.fit_project(operation, data, authorize, lock)
+
         if operation == "prompt":
             with lock, self.conversations.transaction(write=False) as db:
                 profile = authorize(db)
@@ -72,6 +80,9 @@ class Dispatch:
                     return self.page(text, profile, data["cursor"])
                 if data["cursor"] != 0:
                     raise Rejected("invalid_cursor", 409)
+                from .project_generation import current
+                if current(db, data["job"]) is not None:
+                    raise Rejected("context_not_checked", 409)
                 text = self.prompt(db, data["job"], profile)
             require_approved(lambda purpose, content: self.checker(purpose, content, profile["policy"]),
                              "input", text)
@@ -83,6 +94,46 @@ class Dispatch:
         with lock, self.conversations.transaction() as db:
             authorize(db)
             return self.append(db, data)
+
+    def fit_project(self, operation, data, authorize, lock):
+        from .project_generation import current
+
+        job = data["job"]
+        with lock, self.conversations.transaction(write=False) as db:
+            profile = authorize(db)
+            context = current(db, job)
+            if context is None:
+                raise Rejected("route", 404)
+            if operation == "project-options":
+                return self.page(encoded({"messages": context["messages"], "mandatory": context["mandatory"]}),
+                                 profile, data["cursor"])
+            sources = context["sources"]
+            count = integer(data["count"], context["mandatory"], len(sources))
+            messages = context["messages"]
+            content = json.loads(messages[-1]["content"])
+            content["sources"] = content["sources"][:count]
+            messages[-1]["content"] = encoded(content)
+            text = encoded(messages)
+            original = self.snapshot(db, job)
+            if original is not None:
+                if original != text:
+                    raise Rejected("conflict", 409)
+                return {"accepted": True}
+            context["omitted"] += len(sources) - count
+            context["sources"] = sources[:count]
+            context["approvals"] = {entry: context["approvals"][entry] for entry, _ in sources[:count]
+                                    if entry in context["approvals"]}
+        require_approved(lambda purpose, content: self.checker(purpose, content, profile["policy"]),
+                         "input", text)
+        with lock, self.conversations.transaction() as db:
+            authorize(db)
+            prior = self.snapshot(db, job)
+            if prior is not None and prior != text:
+                raise Rejected("conflict", 409)
+            if prior is None:
+                db.execute("UPDATE content.project_generations SET context=? WHERE job=?", (encoded(context), job))
+                db.execute("INSERT INTO content.prompt_snapshots VALUES (?,?)", (job, text))
+        return {"accepted": True}
 
     @staticmethod
     def snapshot(db, job):
@@ -100,6 +151,10 @@ class Dispatch:
                          (job,)).fetchone()
         if not row:
             raise Rejected("fenced", 409)
+        from .project_generation import current
+        project = current(db, job)
+        if project:
+            return encoded(project["messages"])
         latest = {"role": "user", "content": row["prompt"]}
         inventory = db.execute("SELECT text FROM content.inventory_context WHERE job=?",
                                (job,)).fetchone()

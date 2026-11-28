@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="chat-csrf" content="$csrf">
+  <title>Projects · fios</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/projects.js"></script>
+</head>
+<body>
+<main class="chat-workspace">
+  <header><a href="/chat">Private chat</a><h1>Projects</h1></header>
+  <aside aria-label="Project library">
+    <form id="create">
+      <label for="new-title">Project name</label>
+      <input id="new-title" required maxlength="320">
+      <label for="new-kind">Type</label>
+      <select id="new-kind"><option value="campaign">Campaign</option><option value="coding">Coding</option></select>
+      <button>Create Project</button>
+    </form>
+    <ul id="projects"></ul>
+    <button id="more-projects" type="button" hidden>More Projects</button>
+  </aside>
+  <section aria-labelledby="title">
+    <h2 id="title">Choose a Project</h2>
+    <p id="status" role="status"></p>
+    <div id="workspace" hidden>
+      <details>
+        <summary>Project settings</summary>
+        <form id="settings">
+          <label for="project-title">Project name</label>
+          <input id="project-title" maxlength="320" required>
+          <button>Rename</button>
+        </form>
+        <form id="preferences">
+          <label for="table-preferences">Narration preferences</label>
+          <textarea id="table-preferences" maxlength="4096"></textarea>
+          <button>Save preferences</button>
+        </form>
+        <button id="delete-project" type="button">Delete Project</button>
+      </details>
+      <form id="search">
+        <label for="query">Search this Project</label>
+        <input id="query" type="search" maxlength="320">
+        <button>Search</button>
+      </form>
+      <ul id="entries"></ul>
+      <button id="more-entries" type="button" hidden>More entries</button>
+      <button id="new-entry" type="button">New entry</button>
+      <form id="edit">
+        <label for="entry-kind">Entry type</label>
+        <select id="entry-kind">
+          <option value="note">Note</option><option value="canon">Canon</option>
+          <option value="character">Character</option><option value="faction">Faction</option>
+          <option value="place">Place</option><option value="recap">Session recap</option>
+          <option value="source">Source excerpt</option><option value="review">Code review</option>
+          <option value="handout">Handout</option>
+        </select>
+        <label id="session-label" hidden>Session number <input id="session" type="number" min="1" max="1000000"></label>
+        <label for="entry-title">Title</label>
+        <input id="entry-title" required maxlength="320">
+        <label for="entry-body">Text</label>
+        <textarea id="entry-body" required maxlength="16384" rows="8"></textarea>
+        <button>Save entry</button>
+      </form>
+      <p id="source"></p>
+      <details id="narration">
+        <summary>Draft campaign material</summary>
+        <form id="generate">
+          <label for="mode">Writing mode</label>
+          <select id="mode">
+            <option value="campaign">Campaign</option><option value="one-shot">One-shot</option>
+            <option value="session">Session</option><option value="handout">Player handout</option>
+          </select>
+          <label for="project-model">Model</label>
+          <select id="project-model"></select>
+          <label for="brief">Brief</label>
+          <textarea id="brief" maxlength="16384" rows="3"></textarea>
+          <p id="handout-brief-help" hidden>Open an approved player-visible entry to use it as the brief.</p>
+          <button id="generate-button" disabled>Generate draft</button>
+          <button id="stop-generation" type="button" hidden>Stop</button>
+        </form>
+        <p id="generation-status" role="status"></p>
+        <ul id="generation-sources" aria-label="Sources used"></ul>
+        <form id="review-draft" hidden>
+          <label for="draft-title">Draft title</label>
+          <input id="draft-title" required maxlength="320">
+          <label for="draft-text">Draft text</label>
+          <textarea id="draft-text" required maxlength="16384" rows="8"></textarea>
+          <button>Accept draft</button>
+          <button id="dismiss-draft" type="button">Dismiss</button>
+        </form>
+      </details>
+      <section id="handout" hidden aria-labelledby="handout-heading">
+        <h3 id="handout-heading">Player-visible edition</h3>
+        <button id="review-handout" type="button">Review saved edition</button>
+        <pre id="handout-text" hidden></pre>
+        <button id="approve-handout" type="button" hidden>Check and approve download</button>
+        <button id="player-preview" type="button" hidden>Open player preview</button>
+        <button id="withdraw-handout" type="button" hidden>Withdraw edition</button>
+        <p id="handout-status" role="status"></p>
+      </section>
+      <button id="history" type="button" hidden>Revision history</button>
+      <ol id="revisions"></ol>
+      <button id="more-revisions" type="button" hidden>More revisions</button>
+    </div>
+  </section>
+</main>
+<section id="player-view" hidden aria-labelledby="player-title">
+  <h1 id="player-title">Player handout</h1>
+  <pre id="player-text"></pre>
+  <p id="player-status" role="status"></p>
+  <button id="download-handout" type="button">Download text</button>
+  <button id="close-player" type="button">Return to Project</button>
+</section>
+</body>
+</html>

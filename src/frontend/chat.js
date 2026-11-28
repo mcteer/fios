@@ -107,6 +107,14 @@ async function readThread(id = conversation) {
       name.textContent = label;
       text.textContent = value;
       entry.append(name, text);
+      if (["completed", "succeeded"].includes(turn.state)) {
+        const check = document.createElement("input");
+        check.type = "checkbox";
+        check.dataset.side = label === "You" ? "user" : "assistant";
+        const caption = document.createElement("label");
+        caption.append(check, " Select " + label + " message for Project");
+        entry.append(caption);
+      }
       thread.append(entry);
     }
   }
@@ -254,3 +262,81 @@ async function refresh() {
 
 loadHistory().catch(report);
 refresh();
+
+
+let copyCursor = null;
+
+async function loadCopyProjects(before) {
+  const page = await api("project-list", { before });
+  const destination = select("copy-destination");
+  if (!before) destination.replaceChildren();
+  for (const project of page.items) {
+    const option = document.createElement("option");
+    option.value = project.id;
+    option.textContent = project.title;
+    destination.append(option);
+  }
+  copyCursor = page.next;
+  select("copy-more").hidden = !copyCursor;
+}
+
+select("copy-project").addEventListener("toggle", () => {
+  if (select("copy-project").open) loadCopyProjects(null).catch(report);
+});
+select("copy-more").addEventListener("click", () => loadCopyProjects(copyCursor).catch(report));
+select("copy-preview").addEventListener("click", async () => {
+  const review = select("copy-review");
+  review.replaceChildren();
+  const destination = select("copy-destination");
+  const data = {
+    project: destination.value,
+    conversation,
+    selection: Array.from(thread.querySelectorAll("input[data-side]:checked"),
+      (item) => ({ job: item.closest("article").dataset.job, side: item.dataset.side })),
+  };
+  if (!data.project || !data.conversation || !data.selection.length) {
+    review.textContent = "Choose a Project and at least one completed message.";
+    return;
+  }
+  try {
+    const result = await api("project-copy-preview", data);
+    if (conversation !== data.conversation || destination.value !== data.project) return;
+    const heading = document.createElement("p");
+    heading.textContent = "Copy to " + destination.selectedOptions[0].textContent + " as private notes";
+    review.append(heading);
+    for (const item of result.messages) {
+      const text = document.createElement("pre");
+      text.textContent = item.text;
+      review.append(text);
+    }
+    const confirm = document.createElement("button");
+    confirm.type = "button";
+    confirm.textContent = "Confirm copy";
+    const envelope = { ...data, preview: result.preview, key: crypto.randomUUID() };
+    confirm.addEventListener("click", async () => {
+      if (conversation !== envelope.conversation || destination.value !== envelope.project) {
+        review.textContent = "Preview the selection again.";
+        return;
+      }
+      confirm.disabled = true;
+      try {
+        await api("project-copy-chat", envelope);
+        const link = document.createElement("a");
+        link.href = "/projects#" + envelope.project;
+        link.textContent = "Open destination Project";
+        review.replaceChildren(link);
+        link.focus();
+      } catch (error) {
+        report(error);
+        confirm.disabled = false;
+      }
+    });
+    review.append(confirm);
+    confirm.focus();
+  } catch (error) {
+    report(error);
+  }
+});
+
+const source = /^#([0-9a-f]{32})$/.exec(location.hash);
+if (source) openConversation(source[1]).catch(report);

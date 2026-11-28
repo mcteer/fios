@@ -90,4 +90,4 @@ def render(nodes, now, *, chat=False, pair=None, operations=False):
                             '<script src="/operations.js" defer></script>')
     return PAGE.substitute(cards="".join(cards), reporting=count, total=len(nodes),
                            checked=timestamp(now), pair=pair_card, operations=operations_panel,
-                           chat='<a href="/chat">Private chat</a>' if chat else "").encode()
+                           chat='<a href="/chat">Private chat</a> <a href="/projects">Projects</a>' if chat else "").encode()

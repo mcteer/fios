@@ -14,6 +14,9 @@ from agent.text_policy import require_approved
 from .enrollment import Rejected, private_path
 from .job_ledger import KEY, encoded, identifier
 from .model_catalog import ALIASES, LARGE_ALIAS, LARGE_DEADLINE
+from .projects import ProjectStore, SCHEMA as PROJECT_SCHEMA
+from .project_handouts import SCHEMA as HANDOUT_SCHEMA
+from .project_generation import SCHEMA as GENERATION_SCHEMA
 
 PROMPT_BYTES = 16 * 1024
 ANSWER_BYTES = 64 * 1024
@@ -75,7 +78,13 @@ class ConversationStore:
         private_path(self.path)
         with closing(self.jobs.connect()) as db:
             self.attach(db)
+            version = db.execute("PRAGMA content.user_version").fetchone()[0]
+            if version not in (0, 1, 2, 3):
+                raise ValueError("Unsupported content schema")
             db.executescript(SCHEMA)
+            if version < 3:
+                db.executescript("BEGIN IMMEDIATE;" + PROJECT_SCHEMA + HANDOUT_SCHEMA + GENERATION_SCHEMA
+                                 + "PRAGMA content.user_version=3; COMMIT;")
 
     def attach(self, db):
         db.execute("ATTACH DATABASE ? AS content", (self.path.as_uri() + "?mode=rw",))
@@ -97,7 +106,8 @@ class ConversationStore:
 
     @staticmethod
     def owned(db, owner, conversation):
-        row = db.execute("SELECT * FROM content.conversations WHERE id=? AND owner=? AND deleted=0",
+        row = db.execute("SELECT * FROM content.conversations c WHERE id=? AND owner=? AND deleted=0 "
+                         "AND NOT EXISTS (SELECT 1 FROM content.project_generations g WHERE g.conversation=c.id)",
                          (identifier(conversation), owner)).fetchone()
         if row is None:
             raise Rejected("unknown_conversation", 404)
@@ -149,7 +159,7 @@ class ConversationStore:
             SELECT coalesce(sum(length(cast(i.text AS blob))),0)
             FROM content.inventory_context i JOIN content.turns t ON t.job=i.job WHERE t.owner=?
         """, (owner,)).fetchone()[0]
-        return self.quota - titles - turns - answers - context
+        return self.quota - titles - turns - answers - context - ProjectStore.used(db, owner)
 
     def create(self, owner, request_key):
         valid_key(request_key)
@@ -246,24 +256,27 @@ class ConversationStore:
     def delete(self, owner, conversation):
         with self.transaction() as db:
             self.owned(db, owner, conversation)
-            # Fence publication before freeing quota. Keep executor holds for
-            # independent cleanup and retain metadata for idempotency.
-            active = db.execute("SELECT job FROM content.turns WHERE conversation=? AND state='active'",
-                                (conversation,)).fetchall()
-            for (job,) in active:
-                state = db.execute("SELECT state FROM main.jobs WHERE id=?", (job,)).fetchone()
-                if state and state[0] in ("queued", "preparing", "running"):
-                    held = db.execute("SELECT 1 FROM main.holds WHERE job=?", (job,)).fetchone()
-                    db.execute("UPDATE main.holds SET kind='cleanup',grant=NULL WHERE job=?", (job,))
-                    self.jobs.transition(db, job, "stopping" if held else "cancelled",
-                                         "conversation_deleted", outcome="cancelled" if held else None)
-            for table in ("segments", "draft_frames", "inventory_context", "pending_titles", "prompt_snapshots"):
-                db.execute(f"DELETE FROM content.{table} WHERE job IN "
-                           "(SELECT job FROM content.turns WHERE conversation=?)", (conversation,))
-            db.execute("UPDATE content.turns SET prompt='',reserved=0,state='deleted' "
-                       "WHERE conversation=?", (conversation,))
-            db.execute("UPDATE content.conversations SET title='',title_policy=NULL,deleted=1 WHERE id=?",
-                       (conversation,))
+            self.erase(db, conversation)
+
+    def erase(self, db, conversation):
+        # Fence publication before freeing quota. Keep executor holds for
+        # independent cleanup and retain metadata for idempotency.
+        active = db.execute("SELECT job FROM content.turns WHERE conversation=? AND state='active'",
+                            (conversation,)).fetchall()
+        for (job,) in active:
+            state = db.execute("SELECT state FROM main.jobs WHERE id=?", (job,)).fetchone()
+            if state and state[0] in ("queued", "preparing", "running"):
+                held = db.execute("SELECT 1 FROM main.holds WHERE job=?", (job,)).fetchone()
+                db.execute("UPDATE main.holds SET kind='cleanup',grant=NULL WHERE job=?", (job,))
+                self.jobs.transition(db, job, "stopping" if held else "cancelled",
+                                     "conversation_deleted", outcome="cancelled" if held else None)
+        for table in ("segments", "draft_frames", "inventory_context", "pending_titles", "prompt_snapshots"):
+            db.execute(f"DELETE FROM content.{table} WHERE job IN "
+                       "(SELECT job FROM content.turns WHERE conversation=?)", (conversation,))
+        db.execute("UPDATE content.turns SET prompt='',reserved=0,state='deleted' "
+                   "WHERE conversation=?", (conversation,))
+        db.execute("UPDATE content.conversations SET title='',title_policy=NULL,deleted=1 WHERE id=?",
+                   (conversation,))
 
 
     def publish(self, job, answer, policy, checker, authorize, *, lock=None, transcript=None):
@@ -355,6 +368,7 @@ class ConversationStore:
             rows = db.execute("""
                 SELECT id,title,title_policy,activity FROM content.conversations
                 WHERE owner=? AND deleted=0 AND (activity,id)<(?,?)
+                AND NOT EXISTS (SELECT 1 FROM content.project_generations g WHERE g.conversation=conversations.id)
                 ORDER BY activity DESC,id DESC LIMIT 51
             """, (owner, *cursor)).fetchall()
             result = [{"id": row["id"], "title": row["title"] if row["title_policy"] == policy

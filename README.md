@@ -97,6 +97,16 @@ The native enrollment service enables chat only with a private inference key, a 
 
 Run `make chat-test` for portable verification. On fios-core, `make chat-acceptance` exercises the browser API against an isolated OrbStack UI and native test service, replaces the UI container and verifies that chat history reopens. It cleans up the run-owned container and image. Runtime measurement and promotion have their own gates. [Spec 4 qualification guide](specs/004-private-chat-coding/quickstart.md)
 
+## Projects
+
+Open **Projects** from the private dashboard or chat. Campaign Projects keep canon, characters, places and numbered recaps. Coding Projects keep literal source excerpts and review notes. To copy chat excerpts, select completed messages, open **Copy messages to a Project**, choose a destination and review the text before confirming. Each copy starts as a private note and keeps a private source link. The original chat and copied note have independent deletion lifetimes.
+
+Open an entry's player-visible edition, review its saved text and request approval. The checker can outlast the browser request. Reopening the entry in the same browser recovers its status. Handouts support an approved player preview and plain-text download. Withdrawing an edition fences further access and dependent handouts. Saved downloads remain with their recipients.
+
+Project narration is available only for modes with recorded evidence for the active model profile, preset and publication policy. The operator can import a reviewed report with `backend.enroll --socket PATH project-mode-record REPORT.json`. Manual editing, search and selective chat import work without inference.
+
+Use `make projects-test` for portable checks. The isolated `make chat-acceptance` rehearsal also covers the Project browser flow. With the native writer stopped, use `backend.enroll project-backup --state-dir PATH --inference-key FILE --target NEW_DIRECTORY` to capture the matched ledger, content and digest key. Use `backend.enroll project-restore-stage --state-dir PATH --snapshot DIRECTORY --target NEW_DIRECTORY` to prepare a restore set. The staged set rotates the ledger incarnation and disables old grants, aliases and export approval. Verify it in isolation before replacing a live service's state. Keep backups private. Live deletion leaves earlier backup copies under the operator's retention policy.
+
 ## Development record
 
 - [Feature specification](specs/001-platform-foundation/spec.md) defines the initial delivery and the product journeys.

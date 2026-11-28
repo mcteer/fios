@@ -85,6 +85,8 @@ class InferenceWorker:
                       and error.reason == "publication_withheld" else "failed")
             try:
                 details = {}
+                if isinstance(error, Rejected) and error.reason == "context_limit" and start.get("project_context"):
+                    details["failure"] = error.reason
                 if isinstance(error, Rejected) and ("pair" in start or "trial" in start):
                     if error.reason == "transport_unavailable":
                         details["failure"] = error.reason
@@ -98,12 +100,12 @@ class InferenceWorker:
                 # The next poll and cleanup challenge handle lost sessions.
                 pass
 
-    def messages(self, grant):
+    def messages(self, grant, operation="prompt"):
         cursor = 0
         data = bytearray()
         limits = None
         while cursor is not None:
-            page = self.transfer("prompt", {**grant, "cursor": cursor})
+            page = self.transfer(operation, {**grant, "cursor": cursor})
             data.extend(base64.b64decode(page["data"], validate=True))
             if len(data) > 80 * 1024:
                 raise Rejected("too_large", 413)
@@ -248,6 +250,13 @@ class InferenceWorker:
                 answer, diagnostics = result
                 return answer, None, diagnostics
             return None, None, result
+        if start.get("project_context") and start["reporter"]:
+            runtime = self.execution_runtime(start)
+            if runtime.revision != start["profile"]:
+                raise Rejected("profile_changed", 409)
+            options, (input_limit, _) = self.messages(grant, "project-options")
+            count = runtime.fit_project(options, input_limit, deadline)
+            self.transfer("project-fit", {**grant, "count": count})
         if "pair" in start:
             payload = self.messages(grant) if start["reporter"] else None
             return self.paired_runtime.run_chat(start, payload, deadline)

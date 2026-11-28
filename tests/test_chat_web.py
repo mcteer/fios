@@ -170,6 +170,93 @@ class ChatWebTests(unittest.TestCase):
         finally:
             connection.close()
 
+    @unittest.skipUnless(os.environ.get("FIOS_PROJECT_TEST_WEBKIT"), "macOS Project WebKit acceptance only")
+    def test_projects_page_in_webkit(self):
+        from backend.job_protocol import OWNER
+        from backend.projects import ProjectStore
+
+        store = self.scheduler.dispatch.conversations
+        projects = ProjectStore(store)
+        project = projects.handle(OWNER, "create", {"title": "Benchmark", "kind": "campaign", "key": "bench"},
+                                  TRIAL_POLICY_REVISION)["id"]
+        with store.transaction() as db:
+            for index in range(1000):
+                projects.save(db, project, dict(entry=None, parent=None, kind="note", session=None,
+                    title=f"Entry {index}", body=f"The tide at Brine Quay. Record number {index}."))
+        subprocess.run([os.environ["FIOS_PROJECT_TEST_WEBKIT"],
+                        f"http://127.0.0.1:{self.web_port}/projects", project], check=True, timeout=25)
+
+    def test_project_routes_and_handout_download(self):
+        # The checker deliberately exceeds the bridge's two-second deadline.
+        checks = []
+
+        def slow_check(*args):
+            checks.append(args)
+            time.sleep(2.2)
+            return True
+
+        self.scheduler.dispatch.checker = slow_check
+        _, _, html = self.request("GET", "/projects")
+        token = re.search(rb'name="chat-csrf" content="([0-9a-f]+)"', html)[1].decode()
+        headers = {"Origin": f"http://127.0.0.1:{self.web_port}", "Content-Type": "application/json",
+                   "Cookie": f"fios-chat={token}", "X-Chat-CSRF": token}
+
+        def post(action, **data):
+            status, _, body = self.request("POST", "/api/v1/chat/project-" + action, data, headers)
+            self.assertEqual(status, 200, body)
+            return json.loads(body)
+
+        self.assertEqual(self.request("GET", "/projects.js")[0], 200)
+        self.assertEqual(self.request("POST", "/api/v1/chat/project-list", {"before": None})[0], 403)
+        project = post("create", title="Mini acceptance", kind="campaign", key="create")["id"]
+        entry = post("save", project=project, entry=None, parent=None, key="save", title="Dispatch",
+                     body="Meet at the quay.", kind="handout", session=None)["entry"]
+        candidate = post("handout-candidate", project=project, entry=entry)
+        request = dict(project=project, entry=entry, preview=candidate["preview"],
+                       incarnation=candidate["incarnation"], key="approval")
+        disconnected = HTTPConnection("127.0.0.1", self.web_port, timeout=2)
+        try:
+            disconnected.request("POST", "/api/v1/chat/project-handout-approve",
+                                 json.dumps(request), headers)
+        finally:
+            disconnected.close()
+        lookup = dict(project=project, incarnation=candidate["incarnation"], key="approval")
+        deadline = time.monotonic() + 1.5
+        while True:
+            code, _, body = self.request("POST", "/api/v1/chat/project-handout-approval-status", lookup, headers)
+            if code != 404 or time.monotonic() >= deadline:
+                self.assertEqual(code, 200, body)
+                receipt = json.loads(body)
+                break
+            time.sleep(0.025)
+        self.assertEqual(receipt["state"], "pending")
+        self.assertEqual(post("handout-approve", **request), receipt)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            status = post("handout-approval-status", **lookup)
+            if status["state"] != "pending":
+                break
+            time.sleep(0.05)
+        self.assertEqual(status, {"id": receipt["id"], "state": "approved"})
+        self.assertEqual(len(checks), 1)
+        code, response, body = self.request("POST", "/api/v1/chat/project-handout-download",
+            {key: request[key] for key in ("project", "entry", "preview")}, headers)
+        self.assertEqual(code, 200)
+        self.assertEqual(response["Content-Disposition"], 'attachment; filename="handout.txt"')
+        self.assertEqual(body, candidate["text"].encode())
+
+        if os.environ.get("FIOS_CHAT_TEST_IMAGE"):
+            subprocess.run(["docker", "--context", "orbstack", "stop", self.container],
+                           check=True, capture_output=True, timeout=15)
+            self.run_container(self.root, self.key_file, self.resources)
+            _, _, html = self.request("GET", "/projects")
+            token = re.search(rb'name="chat-csrf" content="([0-9a-f]+)"', html)[1].decode()
+            headers.update(Origin=f"http://127.0.0.1:{self.web_port}", Cookie=f"fios-chat={token}")
+            headers["X-Chat-CSRF"] = token
+            reopened = post("read", project=project, entry=entry)
+            self.assertEqual(reopened["body"], "Meet at the quay.")
+            self.assertEqual(post("handout-preview", project=project, entry=entry)["text"], candidate["text"])
+
     def test_native_worker_browser_history_and_denied_writes(self):
         status, headers, html = self.request("GET", "/chat")
         self.assertEqual(status, 200)

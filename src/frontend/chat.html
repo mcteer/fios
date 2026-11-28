@@ -12,6 +12,7 @@
 <main class="chat-workspace">
   <header>
     <a href="/">Cluster overview</a>
+    <a href="/projects">Projects</a>
     <h1>Private chat</h1>
   </header>
   <aside aria-label="Conversation history">
@@ -21,6 +22,14 @@
   </aside>
   <section aria-labelledby="title">
     <h2 id="title">New conversation</h2>
+    <details id="copy-project">
+      <summary>Copy messages to a Project</summary>
+      <label for="copy-destination">Destination</label>
+      <select id="copy-destination"></select>
+      <button id="copy-more" type="button" hidden>More Projects</button>
+      <button id="copy-preview" type="button">Preview selected messages</button>
+      <div id="copy-review"></div>
+    </details>
     <div id="thread" aria-label="Conversation" aria-live="off"></div>
     <p id="status" role="status"></p>
     <form id="composer">

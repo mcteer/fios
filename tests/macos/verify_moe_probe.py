@@ -34,7 +34,7 @@ from verify_jaccl_model import HOSTS, OPTIONS, parallel, verified_wheels
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def verify(args):
+def verify(args, *, qualified_trial=None):
     installed_runtime = getattr(args, "installed_runtime", False)
     prior_probe = getattr(args, "probe_ledger", None)
     if prior_probe:
@@ -167,7 +167,7 @@ def verify(args):
             metadata = parallel(lambda host: json.loads(call(host, "metadata-large", "rdma_en5", "empty")), HOSTS)
         else:
             metadata = parallel(prepare, HOSTS)
-        if installed_runtime and prior_probe and not retained:
+        if installed_runtime and prior_probe and not retained and qualified_trial is None:
             # Let the operator arm the link before full verification and model
             # startup. The helper still waits for the controller's ready signal.
             send(HOSTS[1], [Path(__file__).with_name("arm_jaccl_link.sh")], run)
@@ -193,10 +193,22 @@ def verify(args):
 
         if prior_probe:
             with jobs.transaction(write=False) as db:
-                probe = db.execute("SELECT id FROM jobs WHERE owner=? AND request_key=? "
-                                   "AND state='succeeded'", (TRIAL_OWNER, "approved-probe")).fetchone()
+                probe = db.execute("SELECT id FROM jobs WHERE owner=? AND request_key IN (?,?) "
+                                   "AND json_extract(intent,'$.profile')=? AND state='succeeded' "
+                                   "ORDER BY position DESC LIMIT 1",
+                                   (TRIAL_OWNER, "approved-probe", "approved-probe-" + profile.revision[:16],
+                                    profile.revision)).fetchone()
                 if probe is None:
                     raise ValueError("Expected one completed architecture probe")
+                if qualified_trial is not None:
+                    reviewed = [json.loads(row[0]) for row in db.execute(
+                        "SELECT manifest FROM large_candidates WHERE artifact=?", (pack["artifact"],))]
+                    expected = profile.document()
+                    if expected not in reviewed:
+                        different = sorted({key for manifest in reviewed for key in expected
+                                            if manifest.get(key) != expected[key]})
+                        raise ValueError("Installed profile changed since qualification: "
+                                         + ", ".join(different or ("candidate",)))
                 catalog.large_basis(db, profile.revision, comparable)
             if resume and record["candidate"] != profile.revision:
                 raise ValueError("Full-pack staging record has a different candidate")
@@ -329,6 +341,11 @@ def verify(args):
                                 and not view["slots"]) else None
             return wait_for(settled, "Trial did not finish and clear its reservations", limit)
 
+        if qualified_trial is not None:
+            if not prior_probe or serving is None:
+                raise ValueError("A qualified profile trial requires a stopped full ledger and verified checker")
+            qualified_trial(root, scheduler, profile, serving)
+            return
         if prior_probe:
             from moe_full_suite import run_native
 
@@ -349,7 +366,7 @@ def verify(args):
                                    native, args.suite.parent, serving)
             print(f"Recorded full native and browser qualification for {revision}.", flush=True)
         else:
-            job = submit("probe", "approved-probe")
+            job = submit("probe", "approved-probe-" + profile.revision[:16])
             view = settle(job, 105)
             if view["state"] != "succeeded":
                 ranks = {slot: dict(result=rank["result"], failure=rank.get("failure"))

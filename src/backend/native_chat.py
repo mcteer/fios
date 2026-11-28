@@ -74,7 +74,16 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False):
     from .model_catalog import ALIASES, LARGE_ALIAS
 
     store = scheduler.dispatch.conversations
+    from .projects import ProjectStore
+    from .project_handouts import ACTIONS as HANDOUT_ACTIONS, HandoutService
+    from .project_generation import ACTIONS as GENERATION_ACTIONS, ProjectGeneration
+
     owner = "local-moe-rehearsal" if rehearsal else OWNER
+    projects = None if rehearsal else ProjectStore(store)
+    generation = None if rehearsal else ProjectGeneration(projects, scheduler)
+    handouts = None if rehearsal else HandoutService(
+        projects, lambda *args: scheduler.dispatch.checker(*args),
+        lambda: scheduler.dispatch.policy_revision)
 
     def action_result(action, data):
         fields = {
@@ -83,7 +92,11 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False):
             "stream": ("id", "job", "ticket"),
             "submit": ("id", "incarnation", "key", "parent", "alias", "prompt", "inventory"),
         }
-        if not isinstance(action, str) or action not in fields or data.keys() != set(fields[action]):
+        project_action = isinstance(action, str) and action.startswith("project-")
+        if project_action and projects is None:
+            raise Rejected("route", 404)
+        if not project_action and (not isinstance(action, str) or action not in fields
+                                   or data.keys() != set(fields[action])):
             raise Rejected("invalid")
         if action == "pair-status":
             return scheduler.pair_status()
@@ -116,6 +129,13 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False):
                             reason = "waiting_capacity"
                     aliases[alias] = dict(available=available, revision=revision, reason=reason)
                 return {"incarnation": scheduler.jobs.incarnation(db), "aliases": aliases}
+        if project_action:
+            operation = action.removeprefix("project-")
+            if operation in GENERATION_ACTIONS:
+                return generation.handle(owner, operation, data, policy)
+            if operation in HANDOUT_ACTIONS:
+                return handouts.handle(owner, operation, data, scheduler.dispatch.policy_revision)
+            return projects.handle(owner, operation, data, policy)
         if action == "history":
             return store.history(owner, policy, data["before"])
         if action == "conversation":
