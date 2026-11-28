@@ -24,6 +24,10 @@ Use explicit workflow modes for chat and D&D text, and a dedicated image workflo
 
 [Spec 008](008-project-library/spec.md) takes up T010. It covers owner-scoped campaign and coding Projects, selective copying from chat, canon and session history, narration presets, and player-safe text handouts. Its [implementation plan](008-project-library/plan.md) and [tasks](008-project-library/tasks.md) precede the later image handout and scoped MCP work.
 
+## Live web search
+
+[Spec 009](009-live-web-search/spec.md) takes up T011. It plans private chat and coding searches with per-query consent, bounded provider access and cited answers. Its [implementation tasks](009-live-web-search/tasks.md) include a Mini-first rollout.
+
 ## Deep Research
 
 Schedule after live search (T011) and Studio operations (T009), before public release (T014). Add an opt-in web UI mode for research that needs multiple steps and current sources. Qualify a dedicated thinking model on one Studio. If the selected profile requires both, use paired placement after the RDMA milestone (T008).

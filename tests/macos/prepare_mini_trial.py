@@ -17,7 +17,9 @@ def model_files(model):
     return {file.name: digest_file(file) for file in model.iterdir() if file.suffix in names}
 
 
-def prepare(root, engine, chat, guard, output_tokens, policy_input_limit=4096):
+def prepare(root, engine, chat, guard, output_tokens, policy_input_limit=4096, *, context_tokens=1024):
+    if not 1 <= output_tokens < context_tokens <= 4096:
+        raise ValueError("Use a positive output reservation below the Mini context limit")
     private_path(root, directory=True)
     executable = digest_file(engine)
     site = environment_root(engine)
@@ -44,7 +46,7 @@ def prepare(root, engine, chat, guard, output_tokens, policy_input_limit=4096):
                        "chat_template.jinja", chat_hashes.get("tokenizer_config.json")),
                    policy=policy, evaluation=digest_file(
                        Path(__file__).parents[1] / "fixtures" / "chat" / "policy_eval.json"),
-                   license="LFM Open License 1.0", context=1024, output=output_tokens,
+                   license="LFM Open License 1.0", context=context_tokens, output=output_tokens,
                    settings={"temperature": 0})
     configurations = (
         ("browser-trial.json", chat, Profile.parse(profile).revision, chat_port, chat_hashes),
@@ -68,10 +70,12 @@ def main():
     for name in ("state", "engine", "chat", "guard"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     parser.add_argument("--output-tokens", type=int, default=512)
+    parser.add_argument("--context-tokens", type=int, default=1024)
     parser.add_argument("--policy-input-limit", type=int, choices=(4096, 12288), default=4096)
     args = parser.parse_args()
     os.umask(0o077)
-    prepare(args.state, args.engine, args.chat, args.guard, args.output_tokens, args.policy_input_limit)
+    prepare(args.state, args.engine, args.chat, args.guard, args.output_tokens, args.policy_input_limit,
+            context_tokens=args.context_tokens)
 
 
 if __name__ == "__main__":

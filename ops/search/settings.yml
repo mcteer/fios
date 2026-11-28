@@ -1,0 +1,24 @@
+use_default_settings:
+  engines:
+    keep_only:
+      - mwmbl
+search:
+  autocomplete: ""
+  default_lang: en
+  formats:
+    - json
+server:
+  limiter: false
+  image_proxy: false
+  secret_key: "private-fios-search-no-browser-sessions"
+outgoing:
+  request_timeout: 6.0
+  max_request_timeout: 7.0
+  retries: 0
+plugins: {}
+engines:
+  - name: mwmbl
+    engine: mwmbl
+    disabled: false
+    enable_http: true
+    api_url: http://search-gateway:8749/api/v1

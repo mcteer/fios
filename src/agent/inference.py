@@ -37,7 +37,7 @@ def monitor_trial(budget, *, deadline, sample, quiescent, wait, stop, reap, cloc
 
 
 def read_completion(stream, *, input_limit, output_limit, deadline=None, clock=time.monotonic,
-                    on_first_text=None, on_first_generated=None, measure_only=False):
+                    on_first_text=None, on_first_generated=None, measure_only=False, reject_truncated=False):
     """Read bounded single-choice SSE into a private full-answer buffer.
 
     The transport must also enforce a socket read deadline. Return only after
@@ -65,6 +65,8 @@ def read_completion(stream, *, input_limit, output_limit, deadline=None, clock=t
             break
         payload = line[5:].lstrip(b" ")
         if payload == b"[DONE]":
+            if reject_truncated and finished == "length":
+                raise Rejected("publication_withheld", 403)
             # Qualification can measure a full decode budget without treating
             # a reasoning-only run as a publishable answer.
             if finished and (answer or (measure_only and first_generated)):
@@ -119,7 +121,7 @@ def read_completion(stream, *, input_limit, output_limit, deadline=None, clock=t
             if reason is not None:
                 if reason not in ("stop", "length"):
                     break
-                finished = True
+                finished = reason
         except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
             break
     raise Rejected("runtime_stream_invalid", 502)
@@ -144,7 +146,7 @@ def generate_text(port, messages, *, measure_only=False, **settings):
 
 
 def _mlx_completion(port, messages, *, input_limit, output_limit, timeout, on_first_text=None,
-                  temperature=0, local_model=None, on_first_generated=None, measure_only=False):
+                  temperature=0, local_model=None, on_first_generated=None, measure_only=False, reject_truncated=False):
     """Call only the worker's preconfigured loopback endpoint.
 
     The caller must tokenize the pinned template and hold a current grant before
@@ -192,7 +194,7 @@ def _mlx_completion(port, messages, *, input_limit, output_limit, timeout, on_fi
             if response.status != 200 or media != "text/event-stream":
                 raise Rejected("runtime_unavailable", 502)
             return read_completion(response, input_limit=input_limit, output_limit=output_limit,
-                                   deadline=deadline, on_first_text=on_first_text,
+                                   deadline=deadline, on_first_text=on_first_text, reject_truncated=reject_truncated,
                                    on_first_generated=on_first_generated, measure_only=measure_only)
     except (OSError, HTTPException):
         raise Rejected("runtime_unavailable", 502) from None

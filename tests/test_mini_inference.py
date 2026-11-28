@@ -46,6 +46,14 @@ class CompletionTests(unittest.TestCase):
         )
         self.assertEqual(text, "Hi")
 
+    def test_search_withholds_a_truncated_answer_even_without_usage(self):
+        frames = (b'data: {"choices":[{"delta":{"content":"Incomplete [S1]"},"finish_reason":"length"}]}'
+                  b"\n\ndata: [DONE]\n\n")
+        with self.assertRaisesRegex(Rejected, "publication_withheld"):
+            read_completion(io.BytesIO(frames), input_limit=1024, output_limit=128, reject_truncated=True)
+        self.assertEqual(read_completion(io.BytesIO(frames), input_limit=1024, output_limit=128)[0],
+                         "Incomplete [S1]")
+
     def test_missing_usage_is_unknown(self):
         _, usage = self.completion(
             b'data: {"choices":[{"delta":{"content":"Hi"},"finish_reason":"stop"}]}',

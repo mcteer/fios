@@ -263,7 +263,10 @@ class InferenceWorker:
         messages, (input_limit, output_limit) = self.messages(grant)
         # The runtime validates the exact pinned template and caps. Its stop
         # operation interrupts generation even when the loopback read is blocked.
-        answer, usage = self.runtime.generate(start["profile"], messages, input_limit, output_limit, deadline)
+        # A capped search reply can terminate halfway through a claim or citation.
+        settings = {"reject_truncated": True, "preserve_context": True} if start.get("search_context") else {}
+        answer, usage = self.runtime.generate(start["profile"], messages, input_limit, output_limit, deadline,
+                                              **settings)
         return answer, usage, {}
 
 

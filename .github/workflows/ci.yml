@@ -23,7 +23,7 @@ jobs:
         env:
           SPECIFY_FEATURE_NO_PERSIST: "1"
         run: |
-          for feature in specs/001-platform-foundation specs/002-studio-enrollment specs/003-job-ledger-scheduling specs/004-private-chat-coding specs/005-paired-studio-inference specs/006-large-moe-qualification specs/007-cluster-operations specs/008-project-library; do
+          for feature in specs/001-platform-foundation specs/002-studio-enrollment specs/003-job-ledger-scheduling specs/004-private-chat-coding specs/005-paired-studio-inference specs/006-large-moe-qualification specs/007-cluster-operations specs/008-project-library specs/009-live-web-search; do
             SPECIFY_FEATURE_DIRECTORY="$feature" bash .specify/scripts/bash/check-prerequisites.sh --json --require-spec --require-tasks
           done
 
@@ -43,6 +43,9 @@ jobs:
       - name: Run portable private chat tests
         run: make chat-test
 
+      - name: Run portable live search tests
+        run: make search-test
+
       - name: Run portable Project tests
         run: make projects-test
 
@@ -59,6 +62,7 @@ jobs:
 
       - name: Validate the dedicated management and chat container definitions
         env:
+          FIOS_SEARCH_GATEWAY_KEY_FILE: /dev/null
           FIOS_INVENTORY_ID: fios-core
           FIOS_OBSERVATIONS_DIR: .fios/observations
           FIOS_CHAT_BRIDGE_PORT: "8744"
@@ -67,6 +71,7 @@ jobs:
           FIOS_OPERATIONS_BRIDGE_KEY_FILE: /dev/null
         run: |
           docker compose -f compose.management.yaml config --quiet
+          docker compose -f compose.search.yaml config --quiet
           docker compose -f compose.yaml -f compose.chat.yaml config --quiet
           docker compose -f compose.yaml -f compose.chat.yaml -f compose.operations.yaml config --quiet
           PYTHONPATH=src python3 -B -m unittest discover -s tests -p test_management_agent.py -v

@@ -13,7 +13,7 @@ import time
 from .enrollment import elapsed, private_path
 from .inventory import valid_sample
 
-RECOVERY_SERVICES = ("orbstack", "management-agent", "preview")
+RECOVERY_SERVICES = ("orbstack", "management-agent", "preview", "search")
 
 
 class RecoveryBudget:
@@ -122,9 +122,14 @@ class HostSupervisor:
     """Check host-local dependencies in their fixed startup order."""
 
     def __init__(self, recovery, budget, *, management=None, preview=None, probe=None, management_release=None,
-                 node="fios-core", management_port=8745):
+                 node="fios-core", management_port=8745, search=None, search_ledger=None, search_port=8748):
         self.recovery, self.budget = recovery, budget
         self.node = node
+        self.search_ledger = Path(search_ledger).absolute() if search_ledger else None
+        if search and (node != "fios-core" or self.search_ledger is None):
+            raise ValueError("Search recovery requires the Mini search ledger")
+        if self.search_ledger:
+            private_path(self.search_ledger)
         self.management_release = Path(management_release).absolute() if management_release else None
         if self.management_release:
             private_path(self.management_release, directory=True)
@@ -132,6 +137,7 @@ class HostSupervisor:
                               for name, path, unit, port in (
                                   ("management-agent", management, "agent", management_port),
                                   ("preview", preview, "core", 8741),
+                                  ("search", search, "search search-gateway", search_port),
                               ) if path is not None)
         self.probe = probe
         for _, path, _, _ in self.services:
@@ -177,10 +183,21 @@ class HostSupervisor:
             return self.management_ready(self.node, port)
         return self.probe_http(port)
 
+    def search_enabled(self):
+        try:
+            with closing(sqlite3.connect(self.search_ledger.as_uri() + "?mode=ro", uri=True, timeout=0.2)) as db:
+                return db.execute("""SELECT 1 FROM search_qualifications q
+                                     JOIN metadata m ON q.incarnation=m.incarnation
+                                     WHERE m.restoring=0 LIMIT 1""").fetchone() is not None
+        except sqlite3.Error:
+            return False
+
     def check(self, *, suspended=False):
         states = {"orbstack": "maintenance" if suspended else self.recovery.check()}
         for name, path, unit, port in self.services:
-            if states["orbstack"] != "ready":
+            if name == "search" and not self.search_enabled():
+                states[name] = "stopped"
+            elif states["orbstack"] != "ready":
                 states[name] = "dependency_unavailable"
             elif self.ready(name, port):
                 states[name] = "ready"
@@ -225,5 +242,5 @@ class HostSupervisor:
         replacement = ("--force-recreate",) if name == "management-agent" else ()
         status = self.recovery.command(self.recovery.docker, "--context", "orbstack", "compose",
                                        *files, "up", "--detach", "--no-deps", "--no-build",
-                                       "--pull", "never", *replacement, unit, timeout=12)
+                                       "--pull", "never", *replacement, *unit.split(), timeout=12)
         return "recovering" if status == 0 else "recovery_failed"

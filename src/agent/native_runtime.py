@@ -363,7 +363,7 @@ else:
             self.interrupted.clear()
 
     def generate(self, revision, messages, input_limit, output_limit, deadline, *,
-                 preserve_context=False, on_first_generated=None, on_first_text=None):
+                 preserve_context=False, on_first_generated=None, on_first_text=None, reject_truncated=False):
         if revision != self.revision or (self.limits is not None and self.limits != (input_limit, output_limit)):
             raise Rejected("profile_changed", 409)
         if self.interrupted.is_set():
@@ -377,7 +377,7 @@ else:
         if duration <= 0:
             raise Rejected("runtime_deadline", 504)
         return generate_text(self.port, checked, input_limit=input_limit, output_limit=output_limit,
-                             timeout=duration, temperature=self.temperature,
+                             timeout=duration, temperature=self.temperature, reject_truncated=reject_truncated,
                              on_first_generated=on_first_generated, on_first_text=on_first_text,
                              local_model=str(self.model) if self.entry == "mlx_vlm.server" else None)
 

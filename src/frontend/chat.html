@@ -42,11 +42,19 @@
       </select>
       <span id="large-moe-limits" hidden>8,192 tokens total, up to 1,024 generated</span>
       <label><input id="inventory" type="checkbox"> Include cluster status</label>
+      <label id="search-option" hidden><input id="web-search" type="checkbox" checked> Web search</label>
       <label for="prompt">Message</label>
       <textarea id="prompt" name="prompt" rows="4" required maxlength="16384"></textarea>
       <button id="send" type="submit" disabled>Send</button>
       <button id="stop" type="button" disabled>Stop</button>
       <button id="delete" type="button" disabled>Delete conversation</button>
+    </form>
+    <form id="search-preview" hidden>
+      <label for="search-query">Search query</label>
+      <input id="search-query" type="text" required maxlength="512" autocomplete="off">
+      <p id="search-recipient"></p>
+      <button id="search-confirm" type="submit">Confirm and search</button>
+      <button id="search-decline" type="button">Back to message</button>
     </form>
   </section>
 </main>

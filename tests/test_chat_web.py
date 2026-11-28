@@ -110,7 +110,9 @@ class ChatWebTests(unittest.TestCase):
                                                          "memory_bytes": 274877906944}},
             "studio-b": {"state": "awaiting", "observation": None},
         }
-        native = Listener(("127.0.0.1", 0), browser_handler(scheduler, key, lambda: inventory))
+        search = self.configure_search(scheduler, resources)
+        native = Listener(("127.0.0.1", 0), browser_handler(
+            scheduler, key, lambda: inventory, search=search, search_trial=getattr(self, "search_trial", False)))
         resources.callback(native.close)
         native.start()
         self.native = native.address[1]
@@ -125,6 +127,32 @@ class ChatWebTests(unittest.TestCase):
             web.start()
             resources.callback(web.join)
             resources.callback(frontend.shutdown)
+
+    def configure_search(self, scheduler, resources):
+        search = None
+        if self._testMethodName == "test_search_preview_confirmation_and_stop" or getattr(self, "search_fixture", False):
+            from threading import Event
+            from types import SimpleNamespace
+            from backend.search_service import SearchService
+
+            self.search_requests = []
+            self.search_started, self.search_release = Event(), Event()
+
+            def search_query(query, *, before_send, cancelled):
+                with before_send():
+                    self.search_requests.append(query)
+                    self.search_started.set()
+                self.search_release.wait(5)
+                if getattr(self, "search_fixture", False):
+                    return self.sources
+                return [{"id": "S1", "title": "Fixture", "excerpt": "Public evidence",
+                         "url": "https://example.org/result", "retrieved": "2026-11-28", "published": None}]
+
+            search = SearchService(scheduler, SimpleNamespace(search=search_query),
+                                   "fixture", ["Fixture upstream"], lambda *_: True)
+            resources.callback(search.close)
+            resources.callback(self.search_release.set)
+        return search
 
     def run_container(self, root, key_file, resources):
         name = "fios-chat-test-" + uuid4().hex[:12]
@@ -185,6 +213,69 @@ class ChatWebTests(unittest.TestCase):
                     title=f"Entry {index}", body=f"The tide at Brine Quay. Record number {index}."))
         subprocess.run([os.environ["FIOS_PROJECT_TEST_WEBKIT"],
                         f"http://127.0.0.1:{self.web_port}/projects", project], check=True, timeout=25)
+
+    def test_search_preview_confirmation_and_stop(self):
+        status, _, html = self.request("GET", "/chat")
+        self.assertEqual(status, 200)
+        self.assertIn(b'id="web-search" type="checkbox" checked', html)
+        script = os.environ.get("FIOS_SEARCH_TEST_WEBKIT")
+        if script:
+            from backend.job_protocol import OWNER
+            from backend.search_store import SearchStore
+
+            chats = self.scheduler.dispatch.conversations
+            search = SearchStore(chats)
+            saved = chats.create(OWNER, "webkit-citation")
+            with chats.transaction(write=False) as db:
+                profile = self.catalog.active(db, "general-chat")
+            demo = search.preview(OWNER, dict(id=saved, incarnation=chats.jobs.context(), parent=None,
+                                  alias="general-chat", key="fixture", prompt="Show the fixture evidence",
+                                  query="Fixture"), "fixture", profile["revision"])["id"]
+            self.assertTrue(search.claim(OWNER, saved, demo, "fixture", profile["revision"]))
+            search.enqueue(demo, [{"id": "S1", "title": "Fixture citation", "url": "https://example.org/result",
+                                 "excerpt": "A <strong>literal</strong> excerpt.",
+                                 "retrieved": "2026-11-28T00:00:00+00:00", "published": None}], lambda *_: None)
+            job = search.status(OWNER, saved, demo)["job"]
+            with chats.transaction() as db:
+                chats.jobs.transition(db, job, "preparing", "fixture")
+                chats.jobs.transition(db, job, "running", "fixture")
+            chats.publish(job, "Here is the approved fixture [S1].", TRIAL_POLICY_REVISION,
+                          lambda *_: True, lambda *_: None)
+            with chats.transaction() as db:
+                chats.jobs.transition(db, job, "succeeded", "fixture")
+                db.execute("UPDATE search_debits SET dispatched=dispatched-2 WHERE id=?", (demo,))
+            subprocess.run([script, f"http://127.0.0.1:{self.web_port}/chat"], check=True, timeout=25)
+            self.assertEqual(self.search_requests, ["Offline canary"])
+            return
+
+        token = re.search(rb'name="chat-csrf" content="([0-9a-f]+)"', html)[1].decode()
+        headers = {"Origin": f"http://127.0.0.1:{self.web_port}", "Content-Type": "application/json",
+                   "Cookie": f"fios-chat={token}", "X-Chat-CSRF": token}
+
+        def post(action, **data):
+            status, _, body = self.request("POST", "/api/v1/chat/" + action, data, headers)
+            self.assertEqual(status, 200, body)
+            return json.loads(body)
+
+        status, _, body = self.request("GET", "/api/v1/chat/catalog")
+        self.assertEqual(status, 200)
+        catalog = json.loads(body)
+        self.assertTrue(catalog["aliases"]["general-chat"]["search"])
+        chat = post("create", key="search-chat")["id"]
+        preview = post("search-preview", id=chat, incarnation=catalog["incarnation"], parent=None,
+                       alias="general-chat", key="initial", prompt="PRIVATE-CANARY", query="Public query")
+        self.assertEqual(preview["recipients"], ["Fixture upstream"])
+        self.assertEqual(preview["query"], "Public query")
+        self.assertEqual(self.search_requests, [])
+        data = {"id": chat, "receipt": preview["id"]}
+        self.assertEqual(self.request("POST", "/api/v1/chat/search-confirm", data)[0], 403)
+        post("search-confirm", **data)
+        self.assertTrue(self.search_started.wait(2))
+        post("search-confirm", **data)
+        self.assertEqual(self.search_requests, ["Public query"])
+        self.assertEqual(post("search-cancel", **data)["state"], "cancelled")
+        self.search_release.set()
+        self.assertEqual(post("search-status", **data)["state"], "cancelled")
 
     def test_project_routes_and_handout_download(self):
         # The checker deliberately exceeds the bridge's two-second deadline.

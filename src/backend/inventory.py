@@ -70,7 +70,7 @@ def valid_service_report(document, node, now):
             or type(document["sampled_at"]) is not int or not now - 10 < document["sampled_at"] <= now):
         return False
     services = document["services"]
-    allowed = {"orbstack", "management-agent", "preview"} if node == "fios-core" else {"orbstack", "management-agent"}
+    allowed = {"orbstack", "management-agent", "preview", "search"} if node == "fios-core" else {"orbstack", "management-agent"}
     return (isinstance(services, dict) and "orbstack" in services and services.keys() <= allowed
             and all(isinstance(state, str) and state in SERVICE_STATES for state in services.values()))
 
