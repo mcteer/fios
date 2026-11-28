@@ -32,10 +32,14 @@ def main():
             subprocess.run(["/usr/bin/xcrun", "swiftc", "tests/macos/check_chat_webkit.swift",
                             "-module-cache-path", str(Path(folder) / "module-cache"),
                             "-o", browser], env=build_env, check=True, timeout=90)
+            project_browser = str(Path(folder) / "check-projects")
+            subprocess.run(["/usr/bin/xcrun", "swiftc", "tests/macos/check_projects_webkit.swift",
+                            "-module-cache-path", str(Path(folder) / "module-cache"),
+                            "-o", project_browser], env=build_env, check=True, timeout=90)
             subprocess.run([sys.executable, "-B", "-m", "unittest", "discover",
                             "-s", str(Path("tests").resolve()), "-p", "test_chat_web.py", "-v"],
                            env={**os.environ, "FIOS_CHAT_TEST_IMAGE": image,
-                                "FIOS_CHAT_TEST_WEBKIT": browser}, check=True, timeout=90)
+                                "FIOS_CHAT_TEST_WEBKIT": browser, "FIOS_PROJECT_TEST_WEBKIT": project_browser}, check=True, timeout=90)
     finally:
         subprocess.run([*docker, "image", "rm", image], capture_output=True, timeout=20)
         if preview() != b"ok\n":

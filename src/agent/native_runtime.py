@@ -231,6 +231,51 @@ class NativeRuntime:
             raise Rejected("context_limit", 413)
         return json.loads(helper.stdout)
 
+    def fit_project(self, options, limit, deadline):
+        """Find the longest authorized excerpt prefix that fits this tokenizer."""
+        remaining = deadline - self.clock()
+        if remaining <= 0:
+            raise Rejected("runtime_deadline", 504)
+        program = """
+from pathlib import Path
+import json, sys
+
+model, limit, paired, no_thinking = sys.argv[1:]
+if paired == '1':
+    from mlx_lm.utils import load_config, load_tokenizer
+    path = Path(model)
+    tokenizer = load_tokenizer(path, {'trust_remote_code': False},
+                               eos_token_ids=load_config(path).get('eos_token_id'))
+else:
+    from transformers import AutoTokenizer
+    tokenizer = AutoTokenizer.from_pretrained(model, local_files_only=True, trust_remote_code=False)
+options = json.load(sys.stdin)
+messages = options['messages']
+data = json.loads(messages[-1]['content'])
+sources = data['sources']
+kwargs = {'enable_thinking': False} if no_thinking == '1' else {}
+for count in range(len(sources), options['mandatory'] - 1, -1):
+    data['sources'] = sources[:count]
+    messages[-1]['content'] = json.dumps(data, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    tokens = tokenizer.apply_chat_template(messages, tokenize=True, return_dict=False,
+                                           add_generation_prompt=True, **kwargs)
+    if 0 < len(tokens) <= int(limit):
+        print(count)
+        break
+else:
+    raise SystemExit(65)
+"""
+        paired = hasattr(self, "rank")
+        result = subprocess.run([str(self.engine), "-B", "-c", program, str(self.model), str(limit),
+                                 str(int(paired)), str(int(getattr(self, "no_thinking", False)))],
+                                input=json.dumps(options).encode("ascii"), stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, env=self.environment(), timeout=min(8, remaining))
+        if result.returncode == 65:
+            raise Rejected("context_limit", 413)
+        if result.returncode or not result.stdout.strip().isdigit():
+            raise Rejected("runtime_failure", 503)
+        return int(result.stdout)
+
     def launch(self):
         self.spawn()
 

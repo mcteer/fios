@@ -42,3 +42,7 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
 @media (max-width: 42rem) {
   .chat-workspace { grid-template-columns: minmax(0,1fr); }
 }
+
+.chat-workspace[hidden], .chat-workspace [hidden], #player-view[hidden] { display: none; }
+#player-view { max-width: 72ch; margin: 2rem auto; padding: 1rem; }
+#player-view pre { white-space: pre-wrap; overflow-wrap: anywhere; }

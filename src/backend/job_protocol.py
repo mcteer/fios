@@ -180,7 +180,7 @@ def worker_operation(scheduler, operation, node, data, *, local_peer=False):
     if operation == "services":
         fields = fields - {"receipt", "release_receipt"}
     if operation == "finish":
-        fields = fields - ({"usage", "transport_evidence", "trial_measurement", "failure"} if pair_capable else {"usage"})
+        fields = fields - ({"usage", "transport_evidence", "trial_measurement", "failure"} if pair_capable else {"usage", "failure"})
         if large_capable:
             fields -= {"phase_observation", "review_output"}
     if (fields != required or (not pair_capable and (type(version) is not int or version != 1))
@@ -203,7 +203,7 @@ def worker_operation(scheduler, operation, node, data, *, local_peer=False):
                                              data.get("receipt"), data.get("release_receipt"))
         dispatch = getattr(scheduler, "dispatch", None)
         transaction = (dispatch.conversations.transaction if dispatch is not None
-                       and (operation == "finish" or (large_capable and operation == "poll"))
+                       and (operation == "finish" or (pair_capable and operation == "poll"))
                        else scheduler.jobs.transaction)
         with transaction() as db:
             if operation == "poll":

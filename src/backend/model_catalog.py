@@ -191,7 +191,9 @@ class Catalog:
 
     @staticmethod
     def initialize_tables(db):
-        for statement in CATALOG.split(";"):
+        from .project_modes import SCHEMA as PROJECT_MODE_SCHEMA
+
+        for statement in (CATALOG + PROJECT_MODE_SCHEMA).split(";"):
             if statement.strip():
                 db.execute(statement)
 

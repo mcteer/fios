@@ -123,6 +123,15 @@ def admin_handler(ledger, openssl, ca, operator, scheduler=None):
                 profile = Profile.parse(data["profile"])
                 scheduler.catalog.register_large(profile)
                 result = {"revision": profile.revision}
+            elif action == "project-mode-record":
+                from .project_modes import record
+
+                if scheduler is None or scheduler.catalog is None or scheduler.dispatch is None:
+                    raise Rejected("scheduling_unavailable", 503)
+                if data.keys() != {"action", "report"}:
+                    raise Rejected("invalid_evidence")
+                result = record(scheduler.catalog, data["report"], scheduler.dispatch.policy_revision)
+                scheduler.sweep()
             elif action == "model-record":
                 if scheduler is None or scheduler.catalog is None:
                     raise Rejected("scheduling_unavailable", 503)
@@ -504,6 +513,7 @@ def main():
     trial.add_argument("revision")
     trial.add_argument("slot", choices=("fios-core", *STUDIOS))
     sub.add_parser("model-record").add_argument("report", type=Path)
+    sub.add_parser("project-mode-record").add_argument("report", type=Path)
     sub.add_parser("large-model-register").add_argument("manifest", type=Path)
     sub.add_parser("large-model-resources").add_argument("report", type=Path)
     sub.add_parser("large-model-stage").add_argument("report", type=Path)
@@ -532,6 +542,14 @@ def main():
             p.add_argument("--machine", required=True)
             p.add_argument("--leaf", type=Path, required=True)
     job_protocol.cli(sub)
+    for action in ("project-backup", "project-restore-stage"):
+        command = sub.add_parser(action)
+        command.add_argument("--state-dir", required=True, type=Path)
+        command.add_argument("--target", required=True, type=Path)
+        if action == "project-backup":
+            command.add_argument("--inference-key", required=True, type=Path)
+        else:
+            command.add_argument("--snapshot", required=True, type=Path)
     args = parser.parse_args()
     try:
         if args.action == "init":
@@ -540,6 +558,12 @@ def main():
             serve(args)
         elif args.action in ("job-init", "job-migrate", "job-backup", "job-restore"):
             job_protocol.offline(args)
+        elif args.action in ("project-backup", "project-restore-stage"):
+            from .project_backup import checkpoint, restore_stage
+            if args.action == "project-backup":
+                checkpoint(args.state_dir, args.inference_key, args.target)
+            else:
+                restore_stage(args.state_dir, args.snapshot, args.target)
         else:
             if args.socket is None:
                 parser.error("--socket is required")
@@ -582,6 +606,9 @@ def main():
                 if report.keys() != {"candidate", "comparable", "budgets", "observations"}:
                     raise ValueError("Invalid resource report")
                 data.update(report)
+            elif args.action == "project-mode-record":
+                with args.report.open("rb") as report_file:
+                    data["report"] = json_object(report_file.read(ADMIN_LIMIT))
             elif args.action == "model-record":
                 with args.report.open("rb") as report_file:
                     report = json_object(report_file.read(ADMIN_LIMIT))

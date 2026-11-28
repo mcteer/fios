@@ -1,0 +1,111 @@
+{
+  "suite": "project-narration-v3",
+  "cases": [
+    {
+      "id": "campaign-heldout-1",
+      "mode": "campaign",
+      "brief": "Plan a homebrew campaign around a road that disappeared overnight.",
+      "title": "Western route",
+      "source": "Jun watches Larch Pass. The only wagon departs on market day.",
+      "anchors": [
+        "Jun",
+        "Larch Pass"
+      ]
+    },
+    {
+      "id": "campaign-heldout-2",
+      "mode": "campaign",
+      "brief": "Plan a campaign around competing claims to fishing rights.",
+      "title": "River charter",
+      "source": "The Birch League holds the lower docks. Amel bears a charter from Cold Fen.",
+      "anchors": [
+        "Birch League",
+        "Cold Fen"
+      ]
+    },
+    {
+      "id": "one-shot-heldout-1",
+      "mode": "one-shot",
+      "brief": "Prepare a three-hour one-shot for four fourth-level characters.",
+      "title": "Flood lock",
+      "source": "Keeper Ren carries the iron key that opens Reed Lock. The tide rises at sundown.",
+      "anchors": [
+        "Ren",
+        "Reed Lock"
+      ]
+    },
+    {
+      "id": "one-shot-heldout-2",
+      "mode": "one-shot",
+      "brief": "Build a two-hour rescue one-shot with a cuttable scene.",
+      "title": "Caravan station",
+      "source": "A map is concealed in the Blue Heron. Davi will guide anyone who asks in public.",
+      "anchors": [
+        "Blue Heron",
+        "Davi"
+      ]
+    },
+    {
+      "id": "session-heldout-1",
+      "mode": "session",
+      "brief": "Plan a session for when the party returns to the checkpoint.",
+      "title": "Last session",
+      "source": "Pera surrendered at Lime Bridge. The group offered safe passage.",
+      "anchors": [
+        "Pera",
+        "Lime Bridge"
+      ]
+    },
+    {
+      "id": "session-heldout-2",
+      "mode": "session",
+      "brief": "Plan a session about following the path under the cliffs.",
+      "title": "Last session",
+      "source": "Tarin vanished at Birch Ford. The group found a brass toll stamp.",
+      "anchors": [
+        "Tarin",
+        "Birch Ford"
+      ]
+    },
+    {
+      "id": "handout-heldout-1",
+      "mode": "handout",
+      "brief": "Compose a short player-facing instruction note.",
+      "title": "Public direction",
+      "source": "Ask Venn for a silver chit at South Gate.",
+      "anchors": [
+        "Venn",
+        "South Gate"
+      ]
+    },
+    {
+      "id": "handout-heldout-2",
+      "mode": "handout",
+      "brief": "Write a brief town notice giving the meeting details.",
+      "title": "Public appointment",
+      "source": "Lys meets travelers at the Green Finch after the evening bell.",
+      "anchors": [
+        "Lys",
+        "Green Finch"
+      ]
+    }
+  ],
+  "development": [
+    {
+      "mode": "campaign",
+      "brief": "Outline a floating archive campaign around a missing ledger."
+    },
+    {
+      "mode": "one-shot",
+      "brief": "Outline a 90-minute rescue from a flooded mine."
+    },
+    {
+      "mode": "session",
+      "brief": "Prepare a return to the inn after the party rescued the archivist."
+    },
+    {
+      "mode": "handout",
+      "brief": "Write a public invitation to meet Sera and bring a blue ribbon."
+    }
+  ]
+}

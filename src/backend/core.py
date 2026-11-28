@@ -37,7 +37,7 @@ class Handler(BaseHTTPRequestHandler):
         # Request targets and headers can contain sensitive input.
         pass
 
-    def reply(self, status, content, media="text/plain; charset=utf-8", *, csrf=None):
+    def reply(self, status, content, media="text/plain; charset=utf-8", *, csrf=None, attachment=False):
         self.send_response(status)
         self.send_header("Content-Type", media)
         self.send_header("Content-Length", str(len(content)))
@@ -51,6 +51,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", policy)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        if attachment:
+            self.send_header("Content-Disposition", 'attachment; filename="handout.txt"')
         if status == 405:
             self.send_header("Allow", "GET")
         self.end_headers()
@@ -63,7 +65,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, b"Local operator access required\n")
         if self.path == "/healthz":
             return self.reply(200, b"ok\n")
-        if self.server.chat and (self.path in {"/chat", "/chat.js"} or
+        if self.server.chat and (self.path in {"/chat", "/chat.js", "/projects", "/projects.js"} or
                                  self.path.startswith("/api/v1/chat/")):
             return self.chat_get()
         if self.server.operations and self.path.startswith("/api/v1/operations/"):
@@ -103,7 +105,10 @@ class Handler(BaseHTTPRequestHandler):
         if not slots.acquire(blocking=False):
             return self.chat_reply(503, {"reason": "busy"})
         try:
-            return self.chat_reply(200, self.server.chat.call(action, data))
+            result = self.server.chat.call(action, data)
+            if action == "project-handout-download":
+                return self.reply(200, result["text"].encode(), attachment=True)
+            return self.chat_reply(200, result)
         except BridgeError as error:
             return self.chat_reply(error.status, {"reason": str(error)})
         finally:
@@ -119,12 +124,12 @@ class Handler(BaseHTTPRequestHandler):
         return values[0] if len(values) == 1 and re.fullmatch(r"[0-9a-f]{64}", values[0]) else None
 
     def chat_get(self):
-        if self.path == "/chat":
+        if self.path in ("/chat", "/projects"):
             csrf = self.chat_cookie() or secrets.token_hex(32)
-            page = Template((STATIC / "chat.html").read_text()).substitute(csrf=csrf)
+            page = Template((STATIC / (self.path[1:] + ".html")).read_text()).substitute(csrf=csrf)
             return self.reply(200, page.encode(), "text/html; charset=utf-8", csrf=csrf)
-        if self.path == "/chat.js":
-            return self.reply(200, (STATIC / "chat.js").read_bytes(), "application/javascript")
+        if self.path in ("/chat.js", "/projects.js"):
+            return self.reply(200, (STATIC / self.path[1:]).read_bytes(), "application/javascript")
         try:
             target = urlsplit(self.path)
             query = parse_qs(target.query, strict_parsing=True, max_num_fields=1, keep_blank_values=True)
@@ -271,7 +276,7 @@ class Handler(BaseHTTPRequestHandler):
         if size > (4096 if operations else REQUEST_LIMIT):
             return self.chat_reply(413, {"reason": "too_large"})
         action = "submit" if operations else self.path[len(prefix):]
-        if action not in {"create", "delete", "stop", "submit"}:
+        if action not in {"create", "delete", "stop", "submit"} and not re.fullmatch(r"project-[a-z-]{1,40}", action):
             return self.chat_reply(404, {"reason": "route"})
         try:
             body = self.rfile.read(size)

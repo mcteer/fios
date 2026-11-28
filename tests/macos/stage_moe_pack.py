@@ -150,7 +150,10 @@ def stage_file(candidate, info, directory, approval, name, slot, observed, *, cl
 def stage_checkpoint(candidate, info, directory, approval, cache, slot, observed, *, clock=time.time):
     private_path(directory, directory=True)
     private_path(cache, directory=True)
-    if cache.parent != Path("/private/tmp") or not re.fullmatch(r"fios-moe-recovery-[0-9a-f]{16}", cache.name):
+    temporary = cache.parent == Path("/private/tmp") and re.fullmatch(r"fios-moe-recovery-[0-9a-f]{16}", cache.name)
+    managed = (cache.name == "model" and re.fullmatch(r"[0-9a-f]{64}", cache.parent.name)
+               and cache.parent.parent == Path.home() / "Library/Application Support/fios/verified")
+    if not (temporary or managed):
         raise Rejected("unreviewed_artifact")
     files, budget, _ = reviewed_files(candidate, info, approval, slot, observed, clock=clock)
     if observed["disk_free"] < budget["disk_bytes"]:

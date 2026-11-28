@@ -20,6 +20,10 @@ Use Pydantic AI for all fios-owned AI harnesses, including chat, coding, campaig
 
 Use explicit workflow modes for chat and D&D text, and a dedicated image workflow with its own output and publication checks. Evaluate Agent Skills for optional, reusable procedures once the corresponding model profile and typed tool path are qualified. Use the same Pydantic AI orchestration across workflows. Consider a bounded research specialist only if an eval shows a measurable improvement over the single-agent workflow. Add opt-in Logfire tracing after reviewing destination and retention, with content capture disabled and redaction tested against synthetic fixtures. [Harness development guidance](../src/agent/AGENTS.md)
 
+## Project library and narration
+
+[Spec 008](008-project-library/spec.md) takes up T010. It covers owner-scoped campaign and coding Projects, selective copying from chat, canon and session history, narration presets, and player-safe text handouts. Its [implementation plan](008-project-library/plan.md) and [tasks](008-project-library/tasks.md) precede the later image handout and scoped MCP work.
+
 ## Deep Research
 
 Schedule after live search (T011) and Studio operations (T009), before public release (T014). Add an opt-in web UI mode for research that needs multiple steps and current sources. Qualify a dedicated thinking model on one Studio. If the selected profile requires both, use paired placement after the RDMA milestone (T008).

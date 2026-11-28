@@ -1,0 +1,23 @@
+# Research and decisions
+
+## Bringing a chat into a Project
+
+| Question | ChatGPT | Claude |
+| --- | --- | --- |
+| What can the user move? | An eligible existing chat can move into a Project and inherit its instructions and file context. | A standalone chat can move into a chosen Project and can later move out or between Projects. |
+| What becomes reusable reference material? | Inside a Project chat, the message menu can save a particular assistant response to Project sources. The user can find it in the sources list later. | In the documented chat Projects interface, users add documents, text and code snippets to Project knowledge. Anthropic describes knowledge as available to chats within that Project. |
+| How does context carry over? | Project-only memory can use conversations inside that Project and excludes outside conversations. Default memory behavior depends on settings. | Anthropic documents Project memory and a control for separating account memory. Its newer Projects beta has a different interface, including threads and a Library. |
+
+Primary product documentation reviewed 2026-11-28. These are documented user behaviors. The articles do not establish snapshot lifetimes, independent deletion semantics or source-level spoiler controls for fios. [OpenAI Projects](https://help.openai.com/en/articles/10169521-projects-in-chatgpt) · [Anthropic Project management](https://support.claude.com/en/articles/9519177-how-can-i-create-and-manage-projects) · [Anthropic Projects and beta scope](https://support.claude.com/en/articles/9517075-what-are-projects)
+
+**Decision for fios.** Put “Copy to Project” on readable private chat messages, support a selection and confirm its destination and contents. Save one private note per selected message. Show the notes in the destination library, with a private link to the original while it remains accessible. Copy exact visible text at confirmation, validate on the server, and leave chat membership untouched. Copies survive original deletion. These semantics follow the operator's decision and keep a campaign from inheriting unrelated material. ChatGPT's response-to-source action provides the closest UX precedent. Claude's knowledge library illustrates how an owner can distinguish curated references from conversation history.
+
+## Storage, search and recovery
+
+Extend the content database already attached to the native ledger. The current conversation transaction checks both files use DELETE journaling and FULL sync. This enables atomic changes to the job receipt and its private snapshot across the two local files. An additional database service or a journal-mode switch would complicate that guarantee. Keep derived search data transient. Filter to current authorized rows in SQL, then populate a request-local in-memory FTS5 table and rank only that corpus. Probe FTS5 in the actual service interpreter and CI, benchmark the design with the stated library budget, and close the index on every exit. No vector model, new network service or persistent duplicate of deleted text is required. [Existing storage](../../src/backend/conversations.py) · [SQLite attached transactions](https://www.sqlite.org/lang_attach.html) · [SQLite FTS5](https://www.sqlite.org/fts5.html)
+
+The current backup command covers the job ledger. An SQLite backup operation copies one named database. Quiesce the native writer and stage a matched jobs, content and digest-key backup, verify members and permissions, and exercise restoration into a separate state directory. On activation retain the existing restore fences and disabled model aliases. [Current recovery guidance](../../README.md#service-layout) · [SQLite backup](https://www.sqlite.org/backup.html)
+
+## Generation and audience boundaries
+
+The existing chat dispatcher appends past exchanges and the single-host generator can trim old history to fit. Reusing either behavior for a player handout could disclose a spoiler or drop a required fact. Assemble a fresh transcript per Project generation and use the strict context path. Fix required inputs before selecting optional sources, run the pinned runtime tokenizer and policy checks on the exact transcript. A blanket Project history or a request asking the model to remove spoilers would leave the GM material visible during generation. Reuse the installed tool-free Pydantic AI slim harness with explicit modes and deterministic retrieval. No added agent or tracing destination is needed. [Dispatcher](../../src/backend/chat_dispatch.py) · [Runtime](../../src/agent/native_runtime.py) · [Authoring presets](../../src/agent/authoring.toml) · [Harness](../../src/agent/harness.py) · [Pydantic AI testing](https://pydantic.dev/docs/ai/guides/testing/)

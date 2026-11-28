@@ -245,6 +245,12 @@ class Scheduler:
         if "rehearsal" in intent and profile and profile["rehearsal"] != intent["rehearsal"]:
             return None
         expected_policy = self.dispatch.policy_revision if self.dispatch else None
+        if profile and "qualification" in intent:
+            from .project_modes import decision
+            current = decision(db, self.jobs, intent["mode"], intent["profile"], intent["preset"],
+                               profile["policy"])
+            if current != intent["qualification"]:
+                return None
         if (profile and profile["revision"] == intent["profile"] and profile["output"] == intent["tokens"]
                 and (expected_policy is None or expected_policy == profile["policy"])):
             return profile
@@ -560,20 +566,23 @@ class Scheduler:
                     result["trial"]["review"] = approved["review"]
         if intent["resource_class"] == "inference":
             profile = self.inference_profile(db, intent)
+            project_work = "qualification" in intent
+            if project_work:
+                result["project_context"] = True
             if profile and "devices" in profile:
                 if not pair_capable:
                     raise Rejected("protocol_version", 409)
                 result["pair"] = dict(rank=STUDIOS.index(slot), device=profile["devices"][slot])
+                if ((project_work or profile.get("placement") == PAIR_ONLY)
+                        and result["action"] == "start" and not result["reporter"]):
+                    # Wait for the reporter's checked snapshot before entering JACCL.
+                    reviewed = self.dispatch is not None and db.execute(
+                        "SELECT 1 FROM content.prompt_snapshots WHERE job=?", (row["id"],)).fetchone()
+                    if not reviewed:
+                        result["action"] = "prepare"
                 if profile.get("placement") == PAIR_ONLY:
                     if not large_capable:
                         raise Rejected("protocol_version", 409)
-                    if result["action"] == "start" and not result["reporter"]:
-                        # The reporter checks the complete prompt before loading.
-                        # Keep the follower out of JACCL until that check finishes.
-                        reviewed = self.dispatch is not None and db.execute(
-                            "SELECT 1 FROM content.prompt_snapshots WHERE job=?", (row["id"],)).fetchone()
-                        if not reviewed:
-                            result["action"] = "prepare"
                     result["pair"].update(placement=PAIR_ONLY, stage="full", world_size=2,
                                           artifact=profile["artifact"], staged_artifact=profile["artifact"],
                                           budget=profile["budgets"][slot])
@@ -725,9 +734,10 @@ class Scheduler:
                 allowed_failures = {"transport_unavailable"}
                 if large:
                     allowed_failures.add("unsafe_rank_resources")
-                if large and trial:
+                project_work = "qualification" in intent
+                if (large and trial) or project_work:
                     allowed_failures.add("context_limit")
-                if (not (trial or paired) or data["result"] != "failed"
+                if (not (trial or paired or project_work) or data["result"] != "failed"
                         or data["failure"] not in allowed_failures):
                     raise Rejected("invalid_failure")
                 settlement["failure"] = data["failure"]
@@ -763,7 +773,8 @@ class Scheduler:
                 raise Rejected("stale_capacity", 409)
         if operation == "ready":
             db.execute("UPDATE holds SET ready=1 WHERE slot=?", (slot,))
-            if large and paired and row["state"] == "running" and slot != row["reporter"] and slot not in receipts:
+            if (paired and (large or "qualification" in intent) and row["state"] == "running"
+                    and slot != row["reporter"] and slot not in receipts):
                 # The checked prompt can take longer than one lease. Await it
                 # under repeated authenticated readiness and capacity checks.
                 db.execute("UPDATE holds SET lease=? WHERE slot=?", (self.clock() + LEASE, slot))
