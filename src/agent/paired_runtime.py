@@ -150,8 +150,7 @@ class PairedRuntime(NativeRuntime):
             messages, limits = payload
             if self.limits != tuple(limits):
                 raise Rejected("profile_changed", 409)
-        remaining = deadline - self.clock()
-        if remaining <= 0:
+        if self.clock() >= deadline:
             raise Rejected("runtime_deadline", 504)
         env = self.environment()
         env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
@@ -189,6 +188,24 @@ class PairedRuntime(NativeRuntime):
             work["staged_artifact"] = self.staged_artifact
             if trial and "review" in trial:
                 work["review"] = True
+        if messages is None:
+            # Followers join the same native collective without an agent call.
+            return self.execute_rank(env, work, deadline)
+
+        from .harness import run_text
+
+        def generate(transcript):
+            result = self.execute_rank(env, {**work, "messages": transcript}, deadline)
+            return result["answer"], result
+
+        answer, result = run_text(messages, generate)
+        result["answer"] = answer if expected is None else None
+        return result
+
+    def execute_rank(self, env, work, deadline):
+        remaining = deadline - self.clock()
+        if remaining <= 0:
+            raise Rejected("runtime_deadline", 504)
         if self.large_stage:
             from .rank_monitor import supervised_rank
 

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import time
 
-from .inventory import NODES, read_node
+from .inventory import NODES, read_node, read_services
 from .local_access import local_role
 
 
@@ -24,8 +24,12 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/healthz":
             self.reply(200, {"state": "running"})
         elif self.path == "/v1/host":
-            self.reply(200, {"version": 1, "host": read_node(
-                self.server.observations, self.server.node, int(self.server.wall()))})
+            now = int(self.server.wall())
+            result = {"version": 1, "host": read_node(self.server.observations, self.server.node, now)}
+            report = read_services(self.server.observations, self.server.node, now)
+            if report:
+                result["dependencies"] = report
+            self.reply(200, result)
         else:
             self.reply(404, {"reason": "route"})
 

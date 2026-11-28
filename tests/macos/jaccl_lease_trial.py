@@ -298,7 +298,7 @@ def run_leases(hosts, options, remote, remote_dir, coordinate_port, no_thinking,
                     return json.loads(text)["answer"].strip().rstrip(".").casefold() == fixture["expected"].rstrip(".").casefold()
                 return purpose == "title" and 0 < len(text) < 160
 
-            if qualification_ledger:
+            if checker_port:
                 from agent.text_policy import LoopbackPolicy
 
                 policy = LoopbackPolicy(checker_port)

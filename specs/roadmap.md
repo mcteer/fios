@@ -10,6 +10,16 @@ Use the approved trial path. Check two-rank support for the exact pack, license,
 
 Reuse the verified 005 paired path and its matched reference workload. Run all large-MoE trials and serving only on the two Studios together. The Mini coordinates the work. Record the estimated single-host fit or refusal without a one-host load, even for a candidate that could fit. Judge the large profile on independent coding fixtures and a blinded campaign-writing rubric with thresholds fixed before the trial. Require correct publication, verified transport, cancellation, rank-loss recovery and clean release of both hosts. Promote only the exact passing configuration. Live web search and the research workflow retain their own milestone.
 
+## Cluster operations
+
+[Spec 007](007-cluster-operations/spec.md) takes up T009 after paired inference and large-MoE qualification. It covers the admin dashboard, dependency recovery, token and cost accounting, maintenance, and managed updates for the management container, native fios services and native MLX runtime. The Mini rehearsal precedes Studio rollout. [Implementation tasks](007-cluster-operations/tasks.md)
+
+## AI harness adoption
+
+Use Pydantic AI for all fios-owned AI harnesses, including chat, coding, campaign authoring and Deep Research. Spec 007 starts by replacing the existing custom orchestration for all serving and policy-checker paths. Complete tasks T001–T006, remove the old harness and verify the Mini and Studio paths before beginning any cluster operations implementation. Pin the dependency and verify cancellation, usage deduplication, answer-only publication and denial of tool calls before switching the live path. Reuse that integration for typed search and source-reading tools as those milestones land.
+
+Use explicit workflow modes for chat and D&D text, and a dedicated image workflow with its own output and publication checks. Evaluate Agent Skills for optional, reusable procedures once the corresponding model profile and typed tool path are qualified. Use the same Pydantic AI orchestration across workflows. Consider a bounded research specialist only if an eval shows a measurable improvement over the single-agent workflow. Add opt-in Logfire tracing after reviewing destination and retention, with content capture disabled and redaction tested against synthetic fixtures. [Harness development guidance](../src/agent/AGENTS.md)
+
 ## Deep Research
 
 Schedule after live search (T011) and Studio operations (T009), before public release (T014). Add an opt-in web UI mode for research that needs multiple steps and current sources. Qualify a dedicated thinking model on one Studio. If the selected profile requires both, use paired placement after the RDMA milestone (T008).

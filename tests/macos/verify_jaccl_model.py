@@ -43,7 +43,12 @@ def stage_weights(directory, candidate):
     snapshot = metadata(f"https://huggingface.co/api/models/{pack}/revision/{revision}?blobs=true")
     if snapshot["sha"] != revision:
         raise ValueError("Unexpected model revision")
-    directory.mkdir()
+    files = [item for item in snapshot["siblings"]
+             if Path(item["rfilename"]).suffix in (".json", ".txt", ".safetensors", ".jinja", ".model")]
+    preseeded = directory.is_dir()
+    if preseeded and set(p.name for p in directory.iterdir()) != {item["rfilename"] for item in files}:
+        raise ValueError("Preseeded artifact file set differs from its pinned revision")
+    directory.mkdir(exist_ok=preseeded)
 
     def download(file):
         name = file["rfilename"]
@@ -51,8 +56,12 @@ def stage_weights(directory, candidate):
             raise ValueError("Unexpected model file path")
         url = f"https://huggingface.co/{pack}/resolve/{revision}/{name}"
         location = directory / name
-        with urlopen(url, timeout=180) as source, location.open("wb") as output:
-            shutil.copyfileobj(source, output, length=1024**2)
+        if preseeded:
+            if location.is_symlink() or not location.is_file():
+                raise ValueError("Unexpected preseeded artifact")
+        else:
+            with urlopen(url, timeout=180) as source, location.open("wb") as output:
+                shutil.copyfileobj(source, output, length=1024**2)
         if location.stat().st_size != file["size"]:
             raise ValueError("Unexpected model file size")
         with location.open("rb") as stream:
@@ -62,16 +71,23 @@ def stage_weights(directory, candidate):
         if not verified:
             raise ValueError(f"Artifact digest differs for {name}")
 
-    parallel(download, [item for item in snapshot["siblings"]
-                        if Path(item["rfilename"]).suffix in (".json", ".txt", ".safetensors", ".jinja", ".model")])
+    parallel(download, files)
 
 
-def verified_wheels(directory):
+def verified_wheels(directory, *, native=("mlx==0.32.5", "mlx-lm==0.32.2")):
     wheels = directory / "wheels"
     wheels.mkdir()
+    harness_lock = ROOT / "src/agent/requirements-harness.txt"
+    # Historical checkouts retain their original wheel set.
+    harness = {}
+    if harness_lock.is_file():
+        for line in harness_lock.read_text().splitlines():
+            if line and not line.startswith("#"):
+                requirement, *hashes = line.split()
+                harness[requirement.lower().replace("-", "_")] = hashes
     subprocess.run([sys.executable, "-m", "pip", "--isolated", "download", "--no-cache-dir",
                     "--only-binary=:all:", "--disable-pip-version-check", "--dest", wheels,
-                    "mlx==0.32.5", "mlx-lm==0.32.2"], check=True, timeout=180,
+                    *native, *harness], check=True, timeout=180,
                    stdout=subprocess.DEVNULL)
 
     def pin(path):
@@ -82,7 +98,12 @@ def verified_wheels(directory):
         with path.open("rb") as stream:
             if file_digest(stream, "sha256").hexdigest() != digest:
                 raise ValueError(f"Wheel hash differs for {name}")
-        return f"{name}=={version} --hash=sha256:{digest}"
+        requirement = f"{name}=={version}"
+        trusted = harness.get(requirement.lower().replace("-", "_"))
+        wheel_hash = f"--hash=sha256:{digest}"
+        if trusted is not None and wheel_hash not in trusted:
+            raise ValueError(f"Harness wheel differs from the lock for {name}")
+        return f"{requirement} {wheel_hash}"
 
     requirements = parallel(pin, sorted(wheels.glob("*.whl")))
     (directory / "requirements.txt").write_text("\n".join(requirements) + "\n")
@@ -131,7 +152,7 @@ def execute(argv):
 
 
 def compare(local, candidate, *, leases=False, leases_only=False, link_window=False, web_only=False,
-            qualification_ledger=None, checker_port=None, checker_revision=None):
+            qualification_ledger=None, checker_port=None, checker_revision=None, local_model=None):
     remote_dir = "/private/tmp/fios-jaccl-model-" + secrets.token_hex(8)
     port = str(47000 + secrets.randbelow(10000))
     created = set()
@@ -148,6 +169,9 @@ def compare(local, candidate, *, leases=False, leases_only=False, link_window=Fa
         created.add(host)
         subprocess.run(["scp", *OPTIONS, "-r", *map(str, local.iterdir()), f"{host}:{remote_dir}/"],
                        check=True, timeout=140)
+        if local_model:
+            subprocess.run(["scp", *OPTIONS, "-r", str(local_model), f"{host}:{remote_dir}/model"],
+                           check=True, timeout=600)
         remote(host, "/opt/homebrew/bin/python3", "-m", "venv", remote_dir + "/venv")
         remote(host, remote_dir + "/venv/bin/python", "-m", "pip", "--isolated", "install",
                "--no-index", "--no-compile", "--find-links", remote_dir + "/wheels", "--require-hashes",
@@ -198,7 +222,7 @@ def compare(local, candidate, *, leases=False, leases_only=False, link_window=Fa
 
         def rank_entry(entry):
             rank, host = entry
-            env = dict(PYTHONPATH=remote_dir, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
+            env = dict(PYTHONPATH=remote_dir + "/src", HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
                        TOKENIZERS_PARALLELISM="false", MLX_RANK=str(rank),
                        MLX_IBV_DEVICES=remote_dir + "/devices.json",
                        MLX_JACCL_COORDINATOR=f"192.168.0.1:{int(port) + 1}")
@@ -225,7 +249,8 @@ def compare(local, candidate, *, leases=False, leases_only=False, link_window=Fa
         if leases_only:
             from jaccl_lease_trial import run_leases
             run_leases(HOSTS, OPTIONS, remote, remote_dir, int(port) + 2, candidate == "qwen3",
-                       link_window=link_window, web_only=web_only)
+                       link_window=link_window, web_only=web_only, checker_port=checker_port,
+                       checker_revision=checker_revision)
             return
         baseline = run(HOSTS[0])
         ranks = parallel(lambda entry: run(entry[1], rank=entry[0]), enumerate(HOSTS))
@@ -279,6 +304,7 @@ if __name__ == "__main__":
         parser.add_argument("--qualification-ledger", type=Path)
         parser.add_argument("--checker-port", type=int)
         parser.add_argument("--checker-revision")
+        parser.add_argument("--local-model", type=Path, help="Reuse local files after verifying the pinned revision on each Studio")
         args = parser.parse_args()
         if args.qualification_ledger and (not args.leases or not args.link_window or args.leases_only
                                          or args.web_only or not args.checker_port or not args.checker_revision):
@@ -297,11 +323,12 @@ if __name__ == "__main__":
                 for name in ("jaccl_transport.py", "macos_memory.py", "jaccl_executor.py", "native_executor.py"):
                     shutil.copyfile(ROOT / "src/agent" / name, local / "agent" / name)
                 (local / "devices.json").write_text(json.dumps([[None, ["rdma_en5"]], [["rdma_en5"], None]]))
+                shutil.copytree(ROOT / "src", local / "src", ignore=shutil.ignore_patterns("__pycache__"))
                 if args.leases or args.leases_only or args.web_only:
-                    shutil.copytree(ROOT / "src", local / "src", ignore=shutil.ignore_patterns("__pycache__"))
                     for name in ("jaccl_lease_trial.py", "arm_jaccl_link.sh"):
                         shutil.copyfile(Path(__file__).with_name(name), local / name)
                 compare(local, args.candidate, leases=args.leases, leases_only=args.leases_only or args.web_only,
                         link_window=args.link_window, web_only=args.web_only,
                         qualification_ledger=args.qualification_ledger,
-                        checker_port=args.checker_port, checker_revision=args.checker_revision)
+                        checker_port=args.checker_port, checker_revision=args.checker_revision,
+                        local_model=args.local_model)

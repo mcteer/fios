@@ -23,9 +23,16 @@ jobs:
         env:
           SPECIFY_FEATURE_NO_PERSIST: "1"
         run: |
-          for feature in specs/001-platform-foundation specs/002-studio-enrollment specs/003-job-ledger-scheduling specs/004-private-chat-coding specs/005-paired-studio-inference specs/006-large-moe-qualification; do
+          for feature in specs/001-platform-foundation specs/002-studio-enrollment specs/003-job-ledger-scheduling specs/004-private-chat-coding specs/005-paired-studio-inference specs/006-large-moe-qualification specs/007-cluster-operations; do
             SPECIFY_FEATURE_DIRECTORY="$feature" bash .specify/scripts/bash/check-prerequisites.sh --json --require-spec --require-tasks
           done
+
+      - name: Install locked native harness dependencies
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip --isolated install --only-binary=:all: --require-hashes -r src/agent/requirements-harness.txt
+          .venv/bin/python -m pip check
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Run portable machine enrollment tests
         run: make enrollment-test
@@ -35,6 +42,9 @@ jobs:
 
       - name: Run portable private chat tests
         run: make chat-test
+
+      - name: Run portable cluster operations tests
+        run: make operations-test
 
       - name: Run portable paired inference and recovery tests
         run: |
@@ -50,9 +60,12 @@ jobs:
           FIOS_OBSERVATIONS_DIR: .fios/observations
           FIOS_CHAT_BRIDGE_PORT: "8744"
           FIOS_CHAT_BRIDGE_KEY_FILE: /dev/null
+          FIOS_OPERATIONS_BRIDGE_PORT: "8746"
+          FIOS_OPERATIONS_BRIDGE_KEY_FILE: /dev/null
         run: |
           docker compose -f compose.management.yaml config --quiet
           docker compose -f compose.yaml -f compose.chat.yaml config --quiet
+          docker compose -f compose.yaml -f compose.chat.yaml -f compose.operations.yaml config --quiet
           PYTHONPATH=src python3 -B -m unittest discover -s tests -p test_management_agent.py -v
 
       - name: Validate Compose and build the dashboard image

@@ -8,6 +8,7 @@ import socket
 import ssl
 import time
 
+from .inventory import read_services
 from .machine_tls import context, management_address
 from .wire import read_reply
 
@@ -23,11 +24,16 @@ class CoreConnection(http.client.HTTPConnection):
 
 
 class Reporter:
-    def __init__(self, node, address, port, server_name, tls):
+    def __init__(self, node, address, port, server_name, tls, *, observations=None, operation_relay=None,
+                 release_relay=None, capacity_reporting=False):
         self.node = node
         self.target = address, port, server_name, tls
         self.session = None
         self.sequence = 0
+        self.observations = observations
+        self.operation_relay = operation_relay
+        self.release_relay = release_relay
+        self.capacity_reporting = capacity_reporting
 
     def request(self, path, body, *, timeout=2):
         connection = CoreConnection(*self.target, timeout=timeout)
@@ -59,7 +65,46 @@ class Reporter:
             self.session = None
             if retry_session:
                 return self.report(observe, retry_session=False)
+        if status == 204 and self.observations:
+            services = read_services(self.observations, self.node, int(time.time()))
+            if services:
+                try:
+                    self.report_services(services)
+                except (OSError, ValueError, http.client.HTTPException):
+                    # An unavailable dependency report cannot invalidate an
+                    # already accepted heartbeat. The old report ages out.
+                    pass
+        if status == 204:
+            from .host_agent import attest_readiness
+
+            attest_readiness()
         return status == 204
+
+    def report_services(self, services):
+        from .operation_mailbox import read_frame
+
+        payload = dict(version=1, node=self.node, session=self.session, sequence=self.sequence, report=services)
+        if self.operation_relay:
+            _, receipts = self.operation_relay
+            receipt = read_frame(receipts / "dependency-receipt.json")
+            fields = receipt.get("data") if receipt else None
+            if isinstance(fields, dict) and fields.get("session") == self.session:
+                payload["receipt"] = receipt
+        if self.release_relay:
+            release = read_frame(self.release_relay[1] / "release-receipt.json")
+            if release:
+                payload["release_receipt"] = release
+        status, response = self.request("/v1/jobs/services", payload)
+        if status == 200 and (self.operation_relay or self.release_relay):
+            from .host_agent import publish_document
+            from .heartbeat import json_object
+
+            result = json_object(response)
+            for name, filename, channel in (("retry", "dependency-retry.json", self.operation_relay),
+                                            ("release", "release-command.json", self.release_relay)):
+                command = result.get(name)
+                if channel and isinstance(command, dict):
+                    publish_document(channel[0], filename, command)
 
     def run(self, observe):
         backoff = 1
@@ -67,11 +112,17 @@ class Reporter:
         while True:
             try:
                 ok = self.report(observe)
+                if ok and self.capacity_reporting:
+                    self.report_capacity(observe)
                 reason = None if ok else "core-rejected"
             except ssl.SSLError:
                 reason = "tls"
-            except (OSError, ValueError, http.client.HTTPException):
-                reason = "transport-or-sample"
+            except (OSError, ValueError, http.client.HTTPException) as error:
+                # Keep transport diagnostics useful without logging exception
+                # text, which can contain paths or endpoint details.
+                code = getattr(error, "errno", None)
+                suffix = f" errno={code}" if type(code) is int else ""
+                reason = f"transport-or-sample {type(error).__name__}{suffix}"
             if reason != last_reason:
                 print("worker " + (reason or "reporting"), flush=True)
                 last_reason = reason
@@ -81,6 +132,16 @@ class Reporter:
             else:
                 time.sleep(min(5, backoff + random.uniform(0, 0.25)))
                 backoff = min(5, backoff * 2)
+
+    def report_capacity(self, observe):
+        from agent.macos_memory import headroom
+
+        sample = observe(self.node)
+        available, pressure = headroom(sample["memory_bytes"])
+        self.request("/v1/jobs/capacity", dict(
+            version=1, node=self.node, session=self.session, sequence=self.sequence,
+            sampled_at=sample["sampled_at"], available_bytes=available, resident_revision=None, pressure=pressure,
+        ))
 
 
 def from_args(args):
@@ -93,5 +154,11 @@ def from_args(args):
         raise ValueError("Test worker requires loopback")
     if not args.test_loopback and args.port != 8742:
         raise ValueError("Unexpected management port")
+    requests = getattr(args, "operation_requests", None)
+    relay = (requests, args.operation_receipts) if requests else None
+    release_requests = getattr(args, "release_requests", None)
+    release = (release_requests, args.release_receipts) if release_requests else None
     return Reporter(args.node, address, args.port, args.server_name,
-                    context(args.ca, args.cert, args.key))
+                    context(args.ca, args.cert, args.key), observations=getattr(args, "directory", None),
+                    operation_relay=relay, release_relay=release,
+                    capacity_reporting=getattr(args, "operations_capacity", False))

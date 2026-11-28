@@ -79,17 +79,9 @@ def classify(runtime, purpose, text, *, input_limit=4096):
             answer, _ = runtime.generate(runtime.revision, messages, input_limit, 8,
                                           time.monotonic() + 5, preserve_context=True)
         else:
-            environment = runtime.environment()
-            environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
-            child = runtime.spawn("agent.policy_rank", (str(runtime.model),), environment, capture=True)
-            output, _ = child.communicate(json.dumps(messages).encode("ascii"), timeout=30)
-            if child.returncode:
-                reason = {65: "context_limit", 66: "policy_decision_invalid",
-                          78: "policy_resource_floor"}.get(child.returncode, "policy_runtime_failed")
-                raise Rejected(reason, 503)
-            if len(output) > 16:
-                raise Rejected("publication_unavailable", 503)
-            answer = output.decode()
+            from .harness import run_text
+
+            answer, _ = run_text(messages, lambda transcript: classify_long(runtime, transcript))
     finally:
         # The classifier and the Mini generator share the native executor lock.
         # Report an approval only after the policy model is fully released.
@@ -99,6 +91,20 @@ def classify(runtime, purpose, text, *, input_limit=4096):
     if answer.strip() not in ("ALLOW", "WITHHOLD"):
         raise Rejected("publication_unavailable", 503)
     return answer.strip() == "ALLOW"
+
+
+def classify_long(runtime, transcript):
+    environment = runtime.environment()
+    environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    child = runtime.spawn("agent.policy_rank", (str(runtime.model),), environment, capture=True)
+    output, _ = child.communicate(json.dumps(transcript).encode("ascii"), timeout=30)
+    if child.returncode:
+        reason = {65: "context_limit", 66: "policy_decision_invalid",
+                  78: "policy_resource_floor"}.get(child.returncode, "policy_runtime_failed")
+        raise Rejected(reason, 503)
+    if len(output) > 16:
+        raise Rejected("publication_unavailable", 503)
+    return output.decode(), None
 
 
 def main():

@@ -125,7 +125,25 @@ def read_completion(stream, *, input_limit, output_limit, deadline=None, clock=t
     raise Rejected("runtime_stream_invalid", 502)
 
 
-def generate_text(port, messages, *, input_limit, output_limit, timeout, on_first_text=None,
+def generate_text(port, messages, *, measure_only=False, **settings):
+    """Run a publishable request or a diagnostics-only native decode probe."""
+    if not isinstance(messages, list) or not 1 <= len(messages) <= 128:
+        raise Rejected("invalid")
+    for message in messages:
+        if (not isinstance(message, dict) or message.keys() != {"role", "content"}
+                or message["role"] not in ("system", "user", "assistant")
+                or not isinstance(message["content"], str)
+                or len(message["content"]) > 64 * 1024):
+            raise Rejected("invalid")
+    if measure_only:
+        return _mlx_completion(port, messages, measure_only=True, **settings)
+
+    from .harness import run_text
+
+    return run_text(messages, lambda transcript: _mlx_completion(port, transcript, **settings))
+
+
+def _mlx_completion(port, messages, *, input_limit, output_limit, timeout, on_first_text=None,
                   temperature=0, local_model=None, on_first_generated=None, measure_only=False):
     """Call only the worker's preconfigured loopback endpoint.
 
@@ -139,12 +157,6 @@ def generate_text(port, messages, *, input_limit, output_limit, timeout, on_firs
             or type(timeout) not in (int, float) or not 0 < timeout <= 3600
             or type(temperature) not in (int, float) or not 0 <= temperature <= 2):
         raise Rejected("invalid")
-    for message in messages:
-        if (not isinstance(message, dict) or message.keys() != {"role", "content"}
-                or message["role"] not in ("system", "user", "assistant")
-                or not isinstance(message["content"], str)
-                or len(message["content"]) > 64 * 1024):
-            raise Rejected("invalid")
     request = dict(messages=messages, max_tokens=output_limit, stream=True, temperature=temperature,
                    stream_options={"include_usage": True})
     if local_model is not None:

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>local.fios.native-activator</string>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>1</integer>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/python3</string>
+        <string>-I</string>
+        <string>-B</string>
+        <string>-c</string>
+        <string>import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module("backend.release_activator", run_name="__main__", alter_sys=True)</string>
+        <string>REPLACE_ABSOLUTE_STABLE_FIOS_SOURCE_PATH</string>
+        <string>--directory</string>
+        <string>REPLACE_PRIVATE_RELEASE_DIRECTORY</string>
+        <string>--public-key</string>
+        <string>REPLACE_ABSOLUTE_TRUSTED_PUBLIC_KEY</string>
+        <string>--key-digest</string>
+        <string>REPLACE_PUBLIC_KEY_SHA256</string>
+        <string>--host</string>
+        <string>REPLACE_INVENTORY_ID</string>
+        <string>--native</string>
+        <string>REPLACE_NATIVE_ROLE=system</string>
+        <string>--operator-socket</string>
+        <string>REPLACE_ABSOLUTE_OPERATOR_SOCKET_PATH</string>
+        <string>--operator-uid</string>
+        <string>REPLACE_CONTROLLER_SERVICE_UID</string>
+        <string>--operator-group</string>
+        <string>REPLACE_CONTROLLER_SERVICE_GROUP</string>
+        <string>watch</string>
+    </array>
+</dict>
+</plist>

@@ -41,8 +41,8 @@ def run_native(scheduler, hosts, call, remote, run, admin, submit, settle, profi
         key = "suite-" + case
         return submit(case, key if count == 0 else f"{key}-attempt-{count + 1}")
 
-    def verify_case(case):
-        if use_prior(case):
+    def verify_case(case, *, require_fresh=False):
+        if not require_fresh and use_prior(case):
             return
         for attempt in range(2):
             job = start(case)
@@ -101,6 +101,7 @@ def run_native(scheduler, hosts, call, remote, run, admin, submit, settle, profi
 
     # The operator can finish the physical-link step while the remaining
     # fixtures are still ahead. A successful control first proves model fit.
+    exercised_fault = False
     for case in ("link", "cancel", "rank-0", "rank-1"):
         if use_prior(case):
             continue
@@ -114,6 +115,7 @@ def run_native(scheduler, hosts, call, remote, run, admin, submit, settle, profi
                 failures[case] = "operator_link_not_armed"
                 continue
         job = start(case)
+        exercised_fault = True
         wait_for(lambda: all(active()), "Both native ranks did not start", 40)
         if case == "cancel":
             action = "pair-trial-cancel"
@@ -136,7 +138,8 @@ def run_native(scheduler, hosts, call, remote, run, admin, submit, settle, profi
         if case == "link":
             wait_for(link_restored, "Thunderbolt did not recover", 20)
 
-    verify_case("post-fault")
+    # A prior answer cannot demonstrate recovery from a fault in this run.
+    verify_case("post-fault", require_fresh=exercised_fault)
     for case in (*CONTROLS[1:], *CODING, *CAMPAIGNS, "over-limit"):
         verify_case(case)
     if not failures:

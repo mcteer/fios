@@ -68,15 +68,10 @@ def worker_call(path, operation, data, verify_peer):
 
 
 def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False):
-    from hmac import compare_digest
-    import re
-
     from .chat_bridge import REQUEST_LIMIT
-    from .heartbeat import read_request, reply
     from .job_ledger import identifier
     from .job_protocol import OWNER
     from .model_catalog import ALIASES, LARGE_ALIAS
-    from .wire import read_exact
 
     store = scheduler.dispatch.conversations
     owner = "local-moe-rehearsal" if rehearsal else OWNER
@@ -148,12 +143,34 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False):
                             data["alias"], data["prompt"], data["inventory"], inventory_context=context,
                             browser=True, rehearsal=rehearsal)
 
+    return protected_handler("/v1/chat", secret, REQUEST_LIMIT, action_result)
+
+
+def operations_handler(scheduler, secret):
+    from .job_protocol import operator
+
+    def action_result(action, data):
+        if action not in ("status", "releases", "get", "submit") or "action" in data:
+            raise Rejected("invalid")
+        operation = "operations-" + action
+        return operator(scheduler, operation, {**data, "action": operation})
+
+    return protected_handler("/v1/operations", secret, FRAME_LIMIT, action_result)
+
+
+def protected_handler(route, secret, bound, action_result):
+    from hmac import compare_digest
+    import re
+
+    from .heartbeat import read_request, reply
+    from .wire import read_exact
+
     expected = "Bearer " + secret.hex()
 
     def handle(connection, _peer, deadline):
         try:
             method, target, headers, remainder = read_request(connection, deadline)
-            if method != "POST" or target != "/v1/chat":
+            if method != "POST" or target != route:
                 raise Rejected("route", 404)
             auth = headers.get_all("Authorization", [])
             if len(auth) != 1 or not compare_digest(auth[0], expected):
@@ -164,7 +181,7 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False):
                     or headers.get_all("Content-Type", []) != ["application/json"]):
                 raise Rejected("framing")
             size = int(sizes[0])
-            if size > REQUEST_LIMIT:
+            if size > bound:
                 raise Rejected("size", 413)
             request = json_object(read_exact(connection, remainder, size, deadline))
             if request.keys() != {"action", "data"} or not isinstance(request["data"], dict):

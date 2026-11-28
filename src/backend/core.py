@@ -4,6 +4,7 @@ import argparse
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from hmac import compare_digest
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -65,6 +66,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.chat and (self.path in {"/chat", "/chat.js"} or
                                  self.path.startswith("/api/v1/chat/")):
             return self.chat_get()
+        if self.server.operations and self.path.startswith("/api/v1/operations/"):
+            return self.operations_get()
+        if self.server.operations and self.path == "/operations.js":
+            return self.reply(200, (STATIC / "operations.js").read_bytes(), "application/javascript")
         if self.path == "/style.css":
             return self.reply(200, STYLE, "text/css; charset=utf-8")
         if self.path not in {"/", "/api/v1/cluster"}:
@@ -73,8 +78,10 @@ class Handler(BaseHTTPRequestHandler):
         nodes = [read_node(self.server.directory, "fios-core", now)]
         nodes.extend(studio_nodes(self.server.snapshot_port))
         if self.path == "/":
+            csrf = (self.chat_cookie() or secrets.token_hex(32)) if self.server.operations else None
             return self.reply(200, render(nodes, now, chat=self.server.chat is not None,
-                                          pair=self.pair_status()), "text/html; charset=utf-8")
+                                          pair=self.pair_status(), operations=self.server.operations is not None),
+                              "text/html; charset=utf-8", csrf=csrf)
         body = dict(version=1, observed_at=now, nodes=nodes)
         self.reply(200, json.dumps(body, allow_nan=False).encode(), "application/json")
 
@@ -217,9 +224,34 @@ class Handler(BaseHTTPRequestHandler):
                 with self.server.stream_lock:
                     self.server.stream_jobs.remove(job)
 
+    def operations_get(self):
+        prefix = "/api/v1/operations/"
+        suffix = self.path[len(prefix):]
+        if suffix == "session":
+            csrf = self.chat_cookie() or secrets.token_hex(32)
+            body = json.dumps({"csrf": csrf}).encode()
+            return self.reply(200, body, "application/json", csrf=csrf)
+        if suffix in ("status", "releases"):
+            return self.operations_result(suffix, {})
+        if re.fullmatch(r"[0-9a-f]{32}", suffix):
+            return self.operations_result("get", {"operation": suffix})
+        return self.chat_reply(404, {"reason": "route"})
+
+    def operations_result(self, action, data):
+        if not self.server.control_slots.acquire(blocking=False):
+            return self.chat_reply(503, {"reason": "busy"})
+        try:
+            return self.chat_reply(200, self.server.operations.call(action, data))
+        except BridgeError as error:
+            return self.chat_reply(error.status, {"reason": str(error)})
+        finally:
+            self.server.control_slots.release()
+
     def do_POST(self):
+        operations = self.server.operations and self.path == "/api/v1/operations/submit"
         prefix = "/api/v1/chat/"
-        if not self.server.chat or not self.path.startswith(prefix):
+        chat = self.server.chat and self.path.startswith(prefix)
+        if not operations and not chat:
             return self.method_denied()
         role = local_role(self.client_address[0], self.headers, self.server.server_port)
         origins = self.headers.get_all("Origin", [])
@@ -236,9 +268,9 @@ class Handler(BaseHTTPRequestHandler):
                 or not re.fullmatch(r"[0-9]{1,8}", sizes[0])):
             return self.chat_reply(400, {"reason": "framing"})
         size = int(sizes[0])
-        if size > REQUEST_LIMIT:
+        if size > (4096 if operations else REQUEST_LIMIT):
             return self.chat_reply(413, {"reason": "too_large"})
-        action = self.path[len(prefix):]
+        action = "submit" if operations else self.path[len(prefix):]
         if action not in {"create", "delete", "stop", "submit"}:
             return self.chat_reply(404, {"reason": "route"})
         try:
@@ -248,6 +280,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except (ValueError, OSError, RecursionError):
             return self.chat_reply(400, {"reason": "invalid"})
+        if operations:
+            return self.operations_result(action, data)
         return self.chat_result(action, data)
 
     do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_HEAD = method_denied
@@ -275,9 +309,10 @@ class ChatHTTPServer(ThreadingHTTPServer):
             self.requests.release()
 
 
-def create_server(directory, port=8741, snapshot_port=8743, *, chat=None):
-    server = (ChatHTTPServer if chat else HTTPServer)(("127.0.0.1", port), Handler)
+def create_server(directory, port=8741, snapshot_port=8743, *, chat=None, operations=None):
+    server = (ChatHTTPServer if chat or operations else HTTPServer)(("127.0.0.1", port), Handler)
     server.chat = chat
+    server.operations = operations
     server.chat_slots = BoundedSemaphore(4)
     server.control_slots = BoundedSemaphore(2)
     server.stream_lock = Lock()
@@ -294,11 +329,19 @@ def main():
     parser.add_argument("--snapshot-port", type=int, default=8743)
     parser.add_argument("--chat-port", type=int)
     parser.add_argument("--chat-key", type=Path)
+    parser.add_argument("--operations-port", type=int, default=os.environ.get("FIOS_OPERATIONS_PORT"))
+    parser.add_argument("--operations-key", type=Path, default=os.environ.get("FIOS_OPERATIONS_KEY"))
     args = parser.parse_args()
     if (args.chat_key is None) != (args.chat_port is None):
         parser.error("Chat requires a port and key file")
     chat = ChatBridge(args.chat_port, args.chat_key) if args.chat_key else None
-    with create_server(args.directory, args.port, args.snapshot_port, chat=chat) as server:
+    if (args.operations_key is None) != (args.operations_port is None):
+        parser.error("Operations requires a port and key file")
+    operations = (ChatBridge(args.operations_port, args.operations_key, route="/v1/operations")
+                  if args.operations_key else None)
+    if chat and operations and chat.token == operations.token:
+        parser.error("Use distinct bridge keys")
+    with create_server(args.directory, args.port, args.snapshot_port, chat=chat, operations=operations) as server:
         print(f"fios listening on http://127.0.0.1:{server.server_port}", flush=True)
         try:
             server.serve_forever()

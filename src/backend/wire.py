@@ -1,10 +1,25 @@
 """Bounded framing shared by the native service and local inventory reader."""
 
+import ctypes
+import socket
+import struct
 import time
 
 
 class FrameTooLarge(ValueError):
     pass
+
+
+def peer_uid(conn):
+    if hasattr(socket, "SO_PEERCRED"):
+        credentials = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        return struct.unpack("3i", credentials)[1]
+    uid, gid = ctypes.c_uint(), ctypes.c_uint()
+    getpeereid = ctypes.CDLL(None, use_errno=True).getpeereid
+    getpeereid.argtypes = (ctypes.c_int, ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint))
+    if getpeereid(conn.fileno(), ctypes.byref(uid), ctypes.byref(gid)):
+        raise OSError(ctypes.get_errno(), "Could not verify peer")
+    return uid.value
 
 
 def timeout(connection, deadline):

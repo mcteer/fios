@@ -769,6 +769,13 @@ class Catalog:
     def inspect(self, db):
         return {alias: self.active(db, alias) for alias in ALIASES}
 
+    def invalidate_runtime_promotions(self, db, host):
+        rows = db.execute("SELECT alias,revision,synthetic FROM model_aliases").fetchall()
+        for row in rows:
+            profile = self.qualified(db, row["revision"], bool(row["synthetic"]))
+            if profile and host in profile["peaks"]:
+                db.execute("DELETE FROM model_aliases WHERE alias=? AND synthetic=?", (row["alias"], row["synthetic"]))
+
     def latest_trial(self, db, revision, slot):
         """Expose the most recent evidence for an exact hardware and model pair."""
         if (not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{64}", revision)

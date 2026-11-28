@@ -87,6 +87,72 @@ class SchedulerTests(unittest.TestCase):
                     self.scheduler.cancel("operator", job)
                 self.reconcile(a)
 
+    def test_pair_drain_race_never_releases_or_reassigns_one_rank(self):
+        a, b = STUDIOS
+        self.jobs.migrate()
+        self.scheduler = Scheduler(self.jobs, self.enrollment)
+        self.observe(a)
+        self.observe(b)
+        pair = self.submit("pair", "pair")
+        drain = dict(incarnation=self.jobs.context(), key="drain-a",
+                     host=a, generation=0, verb="drain")
+        gate = threading.Barrier(2)
+
+        def race(action):
+            gate.wait(timeout=2)
+            return action()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            polling = pool.submit(race, lambda: self.call(a, "poll"))
+            draining = pool.submit(race, lambda: self.scheduler.operate("admin", "operator", drain))
+            grant, operation = polling.result(timeout=2), draining.result(timeout=2)
+        outcome = self.get(pair)
+        if grant["action"] == "prepare":
+            self.assertEqual(outcome["slots"], [a, b])
+            self.assertEqual(operation["state"], "waiting")
+            self.assertEqual(self.call(b, "poll")["job"], pair)
+            self.scheduler.cancel("operator", pair)
+            self.reconcile(a)
+            self.assertEqual(self.get(pair)["state"], "stopping")
+            self.reconcile(b)
+        else:
+            self.assertEqual(grant["action"], "wait")
+            self.assertEqual(outcome["slots"], [])
+            self.assertEqual(operation["state"], "succeeded")
+        single = self.submit("single", "single")
+        self.assertEqual(self.call(a, "poll")["action"], "wait")
+        assigned = self.call(b, "poll")
+        self.assertEqual(assigned["job"], single)
+        self.assertEqual(self.get(single)["slots"], [b])
+
+    def test_single_claim_and_drain_cannot_admit_after_the_maintenance_fence(self):
+        a, b = STUDIOS
+        self.jobs.migrate()
+        self.scheduler = Scheduler(self.jobs, self.enrollment)
+        self.observe(a)
+        self.observe(b)
+        job = self.submit("single-first")
+        drain = dict(incarnation=self.jobs.context(), key="drain-a", host=a, generation=0, verb="drain")
+        gate = threading.Barrier(2)
+
+        def claim():
+            gate.wait(timeout=2)
+            return self.call(a, "poll")
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            offer = pool.submit(claim)
+            gate.wait(timeout=2)
+            operation = self.scheduler.operate("admin", "operator", drain)
+            assignment = offer.result(timeout=2)
+
+        if assignment["action"] == "prepare":
+            self.assertEqual((assignment["job"], operation["state"]), (job, "waiting"))
+        else:
+            self.assertEqual((assignment["action"], operation["state"]), ("wait", "succeeded"))
+            self.assertEqual(self.call(b, "poll")["job"], job)
+        next_job = self.submit("while-drained")
+        self.assertNotEqual(self.call(a, "poll").get("job"), next_job)
+
     def test_pair_start_barrier_and_failure(self):
         a, b = STUDIOS
         self.observe(a)

@@ -1,0 +1,32 @@
+# Private operations interfaces
+
+The local dashboard reads a versioned operations snapshot from the existing private bridge. Return controller time, per-host last receipt and desired/observed dependency states, drain/holds, latest model and capacity, queue depth and metrics. Refresh at least every five seconds. Use a labeled rolling hour for errors, median first-token latency and decode tokens/second. Show contributing sample counts. Usage totals cover that same hour by receipt time, separated by input/output quality and tariff. Distinguish first generated token from final publication. Omit unavailable timings from aggregates and show missing sample counts.
+
+## Tariff provisioning and settlement
+
+The local admin imports a tariff schedule from an operator-owned local configuration through the native Mini administration CLI. Apply the existing server-side local admin check. Validate and commit the import atomically and audit its actor, versions and outcome. For each exact production workload profile, append immutable versions with unique, strictly increasing UTC effective times. Reject backdated new entries, conflicting version reuse, duplicate start times, invalid currency, and negative or non-finite rates. Reimporting identical entries is idempotent. Keep the existing synthetic tariff scoped to synthetic work.
+
+Each entry specifies currency and exact decimal input and output prices per token. At the first accepted authoritative usage receipt, the controller selects the latest start at or before its own receipt time for that profile. The start is inclusive and the next start is exclusive. Persist the selected version and rate basis, or an explicit unpriced result, in the same transaction as usage. Charge each measured direction separately using exact decimal arithmetic. Preserve historical and pre-007 usage with missing pricing evidence as unpriced.
+
+## Operator and host actions
+
+The action form submits a same-origin POST with a bootstrap-session CSRF token, idempotency key, known verb, inventory ID, expected generation and where applicable catalog release ID or service ID. Derive identity server-side. Authenticate the bridge with a purpose-specific credential unavailable to model and worker processes. Refuse unknown fields, oversize frames, stale generation, unsupported host/component, origin or authority before recording an executable operation. Return operation ID, state, blocking reason and affected hosts. Exact retry returns the same ID. Conflict requires reading current state. GET is read-only. A denied request may produce a redacted security event.
+
+Supported verbs are drain, resume, unload, retry-dependency, stage, apply and rollback. Stage verifies signed local material. Apply and rollback require a drained idle target and exclusive reservation. Drain can wait on active work. Unload compares the observed model revision inside the reservation transaction. Manual retry resets an exhausted budget only under admin authority. Restore and host restart require a new session and reconciliation.
+
+An enrolled host polls for a bounded operation scoped to host, session, incarnation, operation ID, expected generation and expiry. It acknowledges progress with the same binding, observed digest and typed result. Reject stale or conflicting receipts. The signed manifest supplies a whole-second health window. The independent host activator accepts 1 through 180 seconds inclusive and rejects any other value at staging and again before activation. This ceiling belongs to the activator. Arm and durably record the deadline before the first service stop or switch, using elapsed time that includes host sleep and a boot identity. At expiry without confirmed success, start rollback locally even if the controller is unreachable. Progress, retries and late receipts cannot extend or supersede the deadline. On restart, honor the remaining time on the same boot. If the deadline has passed or elapsed time cannot be established across reboot, reconcile immediately to the verified fallback before admitting work. Terminal success requires independent readiness, exact identity and fresh controller evidence. Rollback failure leaves a durable hold visible in both the host journal and controller overview.
+
+## Configured services and recovery ownership
+
+Inventory IDs `studio-a` and `studio-b` map to `fios-edge-a.local` and `fios-edge-b.local`. The same roles and probes apply independently on both Studios.
+
+| Hosts | Service and domain | Readiness and desired idle state | Recovery owner |
+| --- | --- | --- | --- |
+| All three | OrbStack and its Docker engine, macOS login domain | OrbStack status reports running and the named Docker context responds. Stay ready whenever the host is enabled. | Native supervisor in the OrbStack owner's login session |
+| All three | Dedicated management-agent container, OrbStack | Loopback :8745 health and a fresh host observation from the configured inventory ID. Stay ready whenever the host is enabled. | Native supervisor restores the configured Compose service once Docker is ready |
+| Mini | Preview and optional chat UI, OrbStack | Loopback :8741 health and a versioned read through the enabled bridge. The preview stays ready. Chat follows its installed configuration. | Native supervisor for the configured Compose project |
+| Mini | Enrollment, scheduler, and state, native system service | The private operator socket responds and configured Studio listeners authenticate. Stay ready while enabled. | macOS system launchd |
+| Studios | Enrolled workers, native system services | The controller accepts a current authenticated heartbeat and capacity sample for the configured slot. Stay ready while enabled. | macOS system launchd |
+| Serving hosts | MLX generation and the Mini publication checker, native | A granted execution uses the matching native runtime and current policy. At idle preserve the configured checker and unload generation weights according to lease and idle policy. | The owning native worker and controller reconcile grants and cleanup |
+
+On 2026-11-28 the Mini preview container `fios-core-1` reported healthy on :8741 and the `local.fios.preview-telemetry` user job was running. Both Studio OrbStack instances reported running. The inspection found no running names matching `fios` in either Studio engine and no fios jobs in the inspected Studio login domains. This is a pre-rollout inventory.

@@ -243,7 +243,10 @@ class JobLedger:
 
     def migrate(self):
         """Upgrade under the offline service lock, retaining all existing holds."""
+        from .operations import Operations
+
         with self.transaction() as db:
+            Operations.initialize_tables(db)
             if db.execute("PRAGMA user_version").fetchone()[0] == 2:
                 return
             db.execute("ALTER TABLE holds RENAME TO holds_v1")
@@ -275,7 +278,19 @@ class JobLedger:
 
     def restore(self, snapshot):
         """Caller holds the offline service lock throughout staging and activation."""
+        from .operations import Operations
+
         with self.transaction(write=False) as db:
+            live_operations = Operations.installed(db)
+            live_drains = dict(db.execute("SELECT host,generation FROM operation_hosts WHERE draining=1")
+                               .fetchall()) if live_operations else {}
+            live_release_holds = []
+            if live_operations and db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='operation_release_holds'").fetchone():
+                live_release_holds = db.execute("""
+                    SELECT o.*, h.host AS hold_host FROM operation_release_holds h
+                    JOIN operations o ON o.id=h.operation
+                """).fetchall()
             version = db.execute("PRAGMA user_version").fetchone()[0]
             has_large_candidates = db.execute(
                 "SELECT 1 FROM sqlite_master WHERE name='large_candidates'").fetchone()
@@ -304,6 +319,25 @@ class JobLedger:
                     candidate.transition(db, job, "stopping" if held else "failed",
                                          "restore_history_unknown", outcome="failed" if held else None)
                 db.execute("UPDATE holds SET kind='cleanup',grant=NULL,session=NULL,epoch=NULL")
+                if live_operations or Operations.installed(db):
+                    Operations.initialize_tables(db)
+                    # A restored checkpoint cannot clear a maintenance fence.
+                    for host, generation in live_drains.items():
+                        db.execute("INSERT INTO operation_hosts VALUES (?,?,1,?) ON CONFLICT(host) "
+                                   "DO UPDATE SET generation=max(operation_hosts.generation,excluded.generation),"
+                                   "draining=1,changed_at=excluded.changed_at", (host, generation, self.wall()))
+                    db.execute("UPDATE operation_hosts SET changed_at=? WHERE draining=1", (self.wall(),))
+                    for row in live_release_holds:
+                        db.execute("INSERT OR IGNORE INTO operations VALUES (?,?,?,?,?,?,?,?,?)",
+                                   (*tuple(row)[:7], "failed-held", "restore_history_unknown"))
+                        db.execute("INSERT INTO operation_release_holds VALUES (?,?) "
+                                   "ON CONFLICT(host) DO UPDATE SET operation=excluded.operation",
+                                   (row["id"], row["hold_host"]))
+                    pending = db.execute("SELECT id FROM operations WHERE state IN ('waiting','executing')").fetchall()
+                    for row in pending:
+                        db.execute("UPDATE operations SET state='failed-held',reason='restore_history_unknown' "
+                                   "WHERE id=?", (row["id"],))
+                        Operations(candidate).event(db, row["id"], "failed-held", "restore_history_unknown")
                 # A snapshot can predate an operator withdrawal or a failed trial.
                 if db.execute("SELECT 1 FROM sqlite_master WHERE name='model_aliases'").fetchone():
                     db.execute("DELETE FROM model_aliases")

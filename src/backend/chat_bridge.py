@@ -15,10 +15,11 @@ class BridgeError(ValueError):
 
 
 class ChatBridge:
-    def __init__(self, port, secret_file):
+    def __init__(self, port, secret_file, *, route="/v1/chat"):
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("Invalid chat bridge port")
         self.port = port
+        self.route = route
         with Path(secret_file).open("rb") as stream:
             self.token = stream.read(33).hex()
         if len(self.token) != 64:
@@ -30,7 +31,7 @@ class ChatBridge:
             raise BridgeError("too_large", 413)
         client = HTTPConnection("127.0.0.1", self.port, timeout=2)
         try:
-            client.request("POST", "/v1/chat", body, {
+            client.request("POST", self.route, body, {
                 "Content-Type": "application/json", "Authorization": "Bearer " + self.token,
             })
             with client.getresponse() as response:
