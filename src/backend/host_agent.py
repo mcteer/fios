@@ -87,7 +87,10 @@ def main():
     parser.add_argument("--management-port", type=int, default=8745)
     parser.add_argument("--management-release", type=Path)
     parser.add_argument("--preview-compose", type=Path)
-    parser.add_argument("--retry-recovery", choices=("orbstack", "management-agent", "preview"))
+    parser.add_argument("--search-compose", type=Path)
+    parser.add_argument("--search-ledger", type=Path)
+    parser.add_argument("--search-port", type=int, default=8748)
+    parser.add_argument("--retry-recovery", choices=("orbstack", "management-agent", "preview", "search"))
     parser.add_argument("--operation-requests", type=Path)
     parser.add_argument("--operation-receipts", type=Path)
     parser.add_argument("--operation-key", type=Path)
@@ -95,11 +98,15 @@ def main():
     parser.add_argument("--release-receipts", type=Path)
     parser.add_argument("--operations-capacity", action="store_true")
     args = parser.parse_args()
+    if args.search_compose and (args.node != "fios-core" or not args.search_ledger):
+        parser.error("The search supervisor requires a Mini Compose file and private ledger")
+    if not 1 <= args.search_port <= 65535:
+        parser.error("Use a valid loopback search port")
     if args.preview_compose and args.node != "fios-core":
         parser.error("The preview runs only on the Mini")
-    if (args.management_compose or args.preview_compose or args.retry_recovery) and not args.supervisor_state:
+    if (args.management_compose or args.preview_compose or args.search_compose or args.retry_recovery) and not args.supervisor_state:
         parser.error("Managed services require a private supervisor state directory")
-    if (args.management_compose or args.preview_compose) and not args.recover_orbstack:
+    if (args.management_compose or args.preview_compose or args.search_compose) and not args.recover_orbstack:
         parser.error("Managed containers require the native OrbStack supervisor")
     if args.management_release and not args.management_compose:
         parser.error("A management release requires the approved Compose configuration")
@@ -167,7 +174,9 @@ def main():
             if budget:
                 supervisor = HostSupervisor(recovery, budget, management=args.management_compose,
                                             preview=args.preview_compose, management_release=args.management_release,
-                                            node=args.node, management_port=args.management_port)
+                                            node=args.node, management_port=args.management_port,
+                                            search=args.search_compose, search_ledger=args.search_ledger,
+                                            search_port=args.search_port)
         while True:
             publish(args.directory, observe(args.node))
             if not args.watch:

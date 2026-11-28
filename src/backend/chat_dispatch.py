@@ -81,7 +81,8 @@ class Dispatch:
                 if data["cursor"] != 0:
                     raise Rejected("invalid_cursor", 409)
                 from .project_generation import current
-                if current(db, data["job"]) is not None:
+                if (current(db, data["job"]) is not None
+                        or self.search_sources(db, data["job"]) is not None):
                     raise Rejected("context_not_checked", 409)
                 text = self.prompt(db, data["job"], profile)
             require_approved(lambda purpose, content: self.checker(purpose, content, profile["policy"]),
@@ -103,7 +104,14 @@ class Dispatch:
             profile = authorize(db)
             context = current(db, job)
             if context is None:
-                raise Rejected("route", 404)
+                sources = self.search_sources(db, job)
+                if sources is None:
+                    raise Rejected("route", 404)
+                context = {"messages": json.loads(self.prompt(db, job, profile)), "mandatory": 1,
+                           "sources": sources}
+                is_search = True
+            else:
+                is_search = False
             if operation == "project-options":
                 return self.page(encoded({"messages": context["messages"], "mandatory": context["mandatory"]}),
                                  profile, data["cursor"])
@@ -119,10 +127,11 @@ class Dispatch:
                 if original != text:
                     raise Rejected("conflict", 409)
                 return {"accepted": True}
-            context["omitted"] += len(sources) - count
-            context["sources"] = sources[:count]
-            context["approvals"] = {entry: context["approvals"][entry] for entry, _ in sources[:count]
-                                    if entry in context["approvals"]}
+            if not is_search:
+                context["omitted"] += len(sources) - count
+                context["sources"] = sources[:count]
+                context["approvals"] = {entry: context["approvals"][entry] for entry, _ in sources[:count]
+                                        if entry in context["approvals"]}
         require_approved(lambda purpose, content: self.checker(purpose, content, profile["policy"]),
                          "input", text)
         with lock, self.conversations.transaction() as db:
@@ -131,7 +140,12 @@ class Dispatch:
             if prior is not None and prior != text:
                 raise Rejected("conflict", 409)
             if prior is None:
-                db.execute("UPDATE content.project_generations SET context=? WHERE job=?", (encoded(context), job))
+                if is_search:
+                    db.execute("UPDATE content.search_evidence SET sources=? WHERE job=?",
+                               (encoded(sources[:count]), job))
+                else:
+                    db.execute("UPDATE content.project_generations SET context=? WHERE job=?",
+                               (encoded(context), job))
                 db.execute("INSERT INTO content.prompt_snapshots VALUES (?,?)", (job, text))
         return {"accepted": True}
 
@@ -146,6 +160,11 @@ class Dispatch:
                           (job,)).fetchall()
 
     @staticmethod
+    def search_sources(db, job):
+        row = db.execute("SELECT sources FROM content.search_evidence WHERE job=?", (job,)).fetchone()
+        return json.loads(row["sources"]) if row else None
+
+    @staticmethod
     def prompt(db, job, profile):
         row = db.execute("SELECT rowid,* FROM content.turns WHERE job=? AND state='active'",
                          (job,)).fetchone()
@@ -155,6 +174,14 @@ class Dispatch:
         project = current(db, job)
         if project:
             return encoded(project["messages"])
+        sources = Dispatch.search_sources(db, job)
+        if sources is not None:
+            from agent.search_prompt import SEARCH_INSTRUCTIONS
+            return encoded([
+                {"role": "system", "content": SEARCH_INSTRUCTIONS},
+                {"role": "user", "content": encoded({"question": row["prompt"],
+                 "sources": [{k: v for k, v in source.items() if k != "url"} for source in sources]})},
+            ])
         latest = {"role": "user", "content": row["prompt"]}
         inventory = db.execute("SELECT text FROM content.inventory_context WHERE job=?",
                                (job,)).fetchone()

@@ -388,7 +388,15 @@ class Scheduler:
                     "dispatch_ready": ready is not None,
                     "ready_at": self.resume_ready_at(slot, ready),
                 }
-            return self.operations.snapshot("admin", observations=observations)
+            result = self.operations.snapshot("admin", observations=observations)
+            if getattr(self, "search", None):
+                with self.jobs.transaction(write=False) as db:
+                    result["search"] = {"dispatch_count": db.execute(
+                        "SELECT count(*) FROM search_debits").fetchone()[0],
+                        "enabled_profiles": db.execute(
+                            "SELECT count(*) FROM search_qualifications WHERE incarnation=?",
+                            (self.jobs.incarnation(db),)).fetchone()[0]}
+            return result
 
     def operate(self, role, actor, request):
         if not self.operations:
@@ -567,8 +575,10 @@ class Scheduler:
         if intent["resource_class"] == "inference":
             profile = self.inference_profile(db, intent)
             project_work = "qualification" in intent
-            if project_work:
+            if project_work or intent.get("web_search"):
                 result["project_context"] = True
+            if intent.get("web_search"):
+                result["search_context"] = True
             if profile and "devices" in profile:
                 if not pair_capable:
                     raise Rejected("protocol_version", 409)

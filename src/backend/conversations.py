@@ -18,6 +18,9 @@ from .projects import ProjectStore, SCHEMA as PROJECT_SCHEMA
 from .project_handouts import SCHEMA as HANDOUT_SCHEMA
 from .project_generation import SCHEMA as GENERATION_SCHEMA
 
+from .search_store import SCHEMA as SEARCH_SCHEMA, SearchStore
+from .search_qualification import SCHEMA as SEARCH_QUALIFICATIONS
+
 PROMPT_BYTES = 16 * 1024
 ANSWER_BYTES = 64 * 1024
 TITLE_BYTES = 80 * 4
@@ -79,12 +82,14 @@ class ConversationStore:
         with closing(self.jobs.connect()) as db:
             self.attach(db)
             version = db.execute("PRAGMA content.user_version").fetchone()[0]
-            if version not in (0, 1, 2, 3):
+            if version not in (0, 1, 2, 3, 4):
                 raise ValueError("Unsupported content schema")
             db.executescript(SCHEMA)
             if version < 3:
                 db.executescript("BEGIN IMMEDIATE;" + PROJECT_SCHEMA + HANDOUT_SCHEMA + GENERATION_SCHEMA
                                  + "PRAGMA content.user_version=3; COMMIT;")
+
+            db.executescript("BEGIN IMMEDIATE;" + SEARCH_SCHEMA + SEARCH_QUALIFICATIONS + "PRAGMA content.user_version=4; COMMIT;")
 
     def attach(self, db):
         db.execute("ATTACH DATABASE ? AS content", (self.path.as_uri() + "?mode=rw",))
@@ -116,6 +121,8 @@ class ConversationStore:
     def reconcile(self, db):
         """Release inactive reservations before admitting more content."""
         incarnation = self.jobs.incarnation(db)
+        db.execute("""UPDATE content.search_attempts SET state='expired', prompt='', query=''
+                      WHERE state='previewed' AND incarnation=? AND expires<=?""", (incarnation, self.jobs.wall()))
         db.execute("""
             UPDATE content.conversations AS c
             SET title=p.text, title_policy=p.policy, activity=?
@@ -139,6 +146,16 @@ class ConversationStore:
         for table in ("draft_frames", "pending_titles", "prompt_snapshots"):
             db.execute(f"DELETE FROM content.{table} WHERE job IN "
                        "(SELECT job FROM content.turns WHERE state!='active')")
+        db.execute("""UPDATE main.search_trials SET state='passed' WHERE state='claimed'
+                      AND receipt IN (SELECT e.receipt FROM content.search_evidence e
+                          JOIN content.turns t ON t.job=e.job
+                          WHERE t.state='completed' AND e.sources!='[]')""")
+        db.execute("""UPDATE content.search_attempts AS a
+                      SET state=CASE WHEN t.state='completed' THEN 'published' ELSE 'withheld' END
+                      FROM content.search_evidence AS e JOIN content.turns AS t ON t.job=e.job
+                      WHERE a.id=e.receipt AND a.state='answering' AND t.state!='active'""")
+        db.execute("""DELETE FROM content.search_evidence WHERE job IN
+                      (SELECT job FROM content.turns WHERE state='interrupted')""")
         db.execute("DELETE FROM content.segments WHERE job IN "
                    "(SELECT job FROM content.turns WHERE state='interrupted')")
 
@@ -159,7 +176,13 @@ class ConversationStore:
             SELECT coalesce(sum(length(cast(i.text AS blob))),0)
             FROM content.inventory_context i JOIN content.turns t ON t.job=i.job WHERE t.owner=?
         """, (owner,)).fetchone()[0]
-        return self.quota - titles - turns - answers - context - ProjectStore.used(db, owner)
+        search = db.execute("""SELECT coalesce(sum(length(cast(prompt AS blob)) +
+                            length(cast(query AS blob))),0) FROM content.search_attempts
+                            WHERE owner=?""", (owner,)).fetchone()[0]
+        evidence = db.execute("""SELECT coalesce(sum(length(cast(e.sources AS blob))),0)
+                                 FROM content.search_evidence e JOIN content.turns t ON t.job=e.job
+                                 WHERE t.owner=?""", (owner,)).fetchone()[0]
+        return self.quota - titles - turns - answers - context - search - evidence - ProjectStore.used(db, owner)
 
     def create(self, owner, request_key):
         valid_key(request_key)
@@ -181,7 +204,7 @@ class ConversationStore:
             return conversation
 
     def submit(self, owner, conversation, incarnation, key, parent, alias, prompt, inventory,
-               *, profile=None, tokens=512, deadline=120, inventory_context=None, browser=False, rehearsal=False):
+               *, profile=None, tokens=512, deadline=120, inventory_context=None, browser=False, rehearsal=False, transaction=None, web_search=False):
         valid_key(key)
         if parent is not None:
             identifier(parent)
@@ -200,7 +223,7 @@ class ConversationStore:
             request_parts.append("rehearsal" if rehearsal else "browser")
         request = encoded(request_parts)
         digest = hmac.new(self.key, request.encode(), hashlib.sha256).hexdigest()
-        with self.transaction() as db:
+        with (self.transaction() if transaction is None else nullcontext(transaction)) as db:
             if identifier(incarnation) != self.jobs.incarnation(db):
                 raise Rejected("ledger_changed", 409)
             row = self.owned(db, owner, conversation)
@@ -235,6 +258,8 @@ class ConversationStore:
                 profile, tokens = candidate["revision"], candidate["output"]
                 if alias == LARGE_ALIAS:
                     deadline = LARGE_DEADLINE
+            if web_search:
+                extra["web_search"] = True
             # Payload and digest stay in the attached private store. The ledger's
             # key is independent of a user-chosen key or a later ledger incarnation.
             intent = encoded(dict(profile=profile or alias, alias=alias, tokens=tokens,
@@ -270,6 +295,9 @@ class ConversationStore:
                 db.execute("UPDATE main.holds SET kind='cleanup',grant=NULL WHERE job=?", (job,))
                 self.jobs.transition(db, job, "stopping" if held else "cancelled",
                                      "conversation_deleted", outcome="cancelled" if held else None)
+        db.execute("DELETE FROM content.search_evidence WHERE job IN "
+                   "(SELECT job FROM content.turns WHERE conversation=?)", (conversation,))
+        db.execute("DELETE FROM content.search_attempts WHERE conversation=?", (conversation,))
         for table in ("segments", "draft_frames", "inventory_context", "pending_titles", "prompt_snapshots"):
             db.execute(f"DELETE FROM content.{table} WHERE job IN "
                        "(SELECT job FROM content.turns WHERE conversation=?)", (conversation,))
@@ -292,11 +320,14 @@ class ConversationStore:
         with lock or nullcontext(), self.transaction(write=False) as db:
             row = self.publishable(db, job, authorize)
             prompt = row["prompt"]
+            citations = SearchStore.citations(db, job, answer)
             needs_title = row["title"] == PLACEHOLDER or row["title_policy"] != policy
         # A full-answer decision avoids publishing a prefix while its meaning
         # still depends on text the runtime has yet to produce.
         request = prompt if transcript is None else transcript
         require_approved(checker, "answer", encoded({"request": request, "answer": answer}))
+        if citations:
+            require_approved(checker, "answer", encoded({"request": prompt, "answer": encoded(citations)}))
         # Keep an approved subject across follow-ups within the same policy.
         title = subject_title(prompt, answer) if needs_title else None
         if title:
@@ -313,6 +344,11 @@ class ConversationStore:
                 if tuple(prior) != (checksum, policy):
                     raise Rejected("conflict", 409)
                 return
+            if citations is not None:
+                if citations != SearchStore.citations(db, job, answer):
+                    raise Rejected("fenced", 409)
+                db.execute("UPDATE content.search_evidence SET sources=? WHERE job=?",
+                           (encoded(citations), job))
             title_growth = len(title.encode()) - len(row["title"].encode()) if title else 0
             remaining = row["reserved"] - len(raw)
             if remaining < max(0, title_growth):
@@ -356,6 +392,11 @@ class ConversationStore:
                 intent = json.loads(turn.pop("intent") or "{}")
                 turn["revision"] = intent.get("profile")
                 turn["usage"] = json.loads(turn["usage"]) if turn["usage"] else None
+                if turn["answer"]:
+                    evidence = db.execute("SELECT sources FROM content.search_evidence WHERE job=?",
+                                          (turn["job"],)).fetchone()
+                    if evidence is not None:
+                        turn["sources"] = json.loads(evidence["sources"])
                 items.append(turn)
             return {"id": conversation, "title": title, "turns": items}
 

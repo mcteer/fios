@@ -67,7 +67,7 @@ def worker_call(path, operation, data, verify_peer):
     return result
 
 
-def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False):
+def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, search=None, search_trial=False):
     from .chat_bridge import REQUEST_LIMIT
     from .job_ledger import identifier
     from .job_protocol import OWNER
@@ -78,10 +78,11 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False):
     from .project_handouts import ACTIONS as HANDOUT_ACTIONS, HandoutService
     from .project_generation import ACTIONS as GENERATION_ACTIONS, ProjectGeneration
 
-    owner = "local-moe-rehearsal" if rehearsal else OWNER
-    projects = None if rehearsal else ProjectStore(store)
-    generation = None if rehearsal else ProjectGeneration(projects, scheduler)
-    handouts = None if rehearsal else HandoutService(
+    from .search_service import TRIAL_OWNER
+    owner = TRIAL_OWNER if search_trial else "local-moe-rehearsal" if rehearsal else OWNER
+    projects = None if rehearsal or search_trial else ProjectStore(store)
+    generation = None if projects is None else ProjectGeneration(projects, scheduler)
+    handouts = None if projects is None else HandoutService(
         projects, lambda *args: scheduler.dispatch.checker(*args),
         lambda: scheduler.dispatch.policy_revision)
 
@@ -92,6 +93,12 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False):
             "stream": ("id", "job", "ticket"),
             "submit": ("id", "incarnation", "key", "parent", "alias", "prompt", "inventory"),
         }
+        if isinstance(action, str) and action.startswith("search-"):
+            if search is None or rehearsal:
+                raise Rejected("search_unavailable", 503)
+            return search.handle(owner, action, data)
+        if search_trial and action not in {"catalog", "conversation", "create", "history", "delete"}:
+            raise Rejected("route", 404)
         project_action = isinstance(action, str) and action.startswith("project-")
         if project_action and projects is None:
             raise Rejected("route", 404)
@@ -131,6 +138,8 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False):
                         else:
                             reason = "waiting_capacity"
                     aliases[alias] = dict(available=available, revision=revision, reason=reason)
+                    if search is not None and not rehearsal:
+                        aliases[alias]["search"] = available and search.available(db, alias, trial=search_trial)
                 return {"incarnation": scheduler.jobs.incarnation(db), "aliases": aliases}
         if project_action:
             if operation in GENERATION_ACTIONS:

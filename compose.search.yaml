@@ -1,0 +1,31 @@
+services:
+  search:
+    image: ghcr.io/searxng/searxng@sha256:cf1291dbfb8f21585ebbaeb2665d5ecd10431c62cbbcf6503301f362a9c3f6db
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    pids_limit: 64
+    networks: [search_internal]
+    volumes:
+      - ./ops/search/settings.yml:/etc/searxng/settings.yml:ro
+    logging:
+      driver: none
+  search-gateway:
+    image: python:3.14-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d
+    command: ["python", "-I", "-B", "/app/gateway.py"]
+    user: "${FIOS_SEARCH_GATEWAY_UID:-501}:${FIOS_SEARCH_GATEWAY_GID:-20}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 64m
+    pids_limit: 20
+    networks: [search_internal, search_outbound]
+    ports:
+      - "127.0.0.1:${FIOS_SEARCH_GATEWAY_PORT:-8748}:8748"
+    volumes:
+      - ./ops/search/gateway.py:/app/gateway.py:ro
+      - ${FIOS_SEARCH_GATEWAY_KEY_FILE:?set the path to the search gateway key}:/run/fios/search.key:ro
+networks:
+  search_internal:
+    internal: true
+  search_outbound: {}

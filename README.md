@@ -107,6 +107,17 @@ Project narration is available only for modes with recorded evidence for the act
 
 Use `make projects-test` for portable checks. The isolated `make chat-acceptance` rehearsal also covers the Project browser flow. With the native writer stopped, use `backend.enroll project-backup --state-dir PATH --inference-key FILE --target NEW_DIRECTORY` to capture the matched ledger, content and digest key. Use `backend.enroll project-restore-stage --state-dir PATH --snapshot DIRECTORY --target NEW_DIRECTORY` to prepare a restore set. The staged set rotates the ledger incarnation and disables old grants, aliases and export approval. Verify it in isolation before replacing a live service's state. Keep backups private. Live deletion leaves earlier backup copies under the operator's retention policy.
 
+## Local model storage
+
+Keep approved model packs on every Studio assigned to serve them. Reuse the verified local files in subsequent trials and native inference. The runtime loads model weights in offline mode. Flash Next is pinned on both Studios at `~/Library/Application Support/fios/verified/2b879488493abdbcdc5f80ee549e643669cfa61ad842db7df79eecf3d6be1bcc/model`. The parent directory contains its SHA-256 file manifest and source revision. The paired Qwen3.5-397B pack has its own verified directory on both Studios.
+
+## Live web search
+
+Qualified private chat and coding profiles show **Web search** selected by default. Turn it off to send directly to the local model. The browser remembers that preference. When searching, review the exact query and named recipient before confirming. Linked citations identify provider excerpts and include a retrieval time.
+
+Run `make search-test` for portable consent, transport, policy and recovery checks. Run `make search-acceptance` on fios-core for the isolated pinned SearXNG fixture and WebKit controls. The search controller accepts an independent private gateway key and an optional separate trial bridge key. The local admin socket provides `search-operator-status`, `search-operator-approve`, `search-operator-enable` and `search-operator-disable`. Follow the [Spec 009 acceptance sequence](specs/009-live-web-search/quickstart.md) before enabling an alias.
+
+
 ## Development record
 
 - [Feature specification](specs/001-platform-foundation/spec.md) defines the initial delivery and the product journeys.

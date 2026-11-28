@@ -123,6 +123,11 @@ def admin_handler(ledger, openssl, ca, operator, scheduler=None):
                 profile = Profile.parse(data["profile"])
                 scheduler.catalog.register_large(profile)
                 result = {"revision": profile.revision}
+            elif isinstance(action, str) and action.startswith("search-operator-"):
+                service = getattr(scheduler, "search", None)
+                if service is None:
+                    raise Rejected("search_unavailable", 503)
+                result = service.operator(action, data)
             elif action == "project-mode-record":
                 from .project_modes import record
 
@@ -271,7 +276,7 @@ def serve(args):
         stack.enter_context(job_protocol.service_lock(directory))
         scheduler = None
         local_worker = None
-        chat_bridge = operations_bridge = None
+        chat_bridge = operations_bridge = search_trial_bridge = None
         other_keys = []
         if args.inference_key:
             from agent.text_policy import LoopbackPolicy
@@ -315,6 +320,38 @@ def serve(args):
                 scheduler, store, LoopbackPolicy(args.policy_port, long_context=args.policy_long_context),
                 policy_revision=args.policy_revision, long_context=args.policy_long_context)
 
+            search = None
+            if args.search_gateway_key:
+                from .search_qualification import SearchQualification, deployment_digest
+                from .search_service import SearchService
+                from .web_search import SearxProvider
+
+                if args.large_rehearsal:
+                    raise ValueError("Search uses a separate qualification session")
+                private_path(args.search_gateway_key)
+                with args.search_gateway_key.open("rb") as key_file:
+                    search_key = key_file.read(33)
+                if len(search_key) != 32 or search_key in other_keys:
+                    raise ValueError("Use an independent search gateway key")
+                other_keys.append(search_key)
+                digest = deployment_digest()
+                search = SearchService(scheduler, SearxProvider(args.search_gateway_port, "mwmbl",
+                                       secret=search_key.hex()), digest, ("SearXNG on fios-core", "api.mwmbl.org"),
+                                       SearchQualification(store, digest))
+                scheduler.search = search
+                stack.callback(search.close)
+                if args.search_trial_key:
+                    private_path(args.search_trial_key)
+                    with args.search_trial_key.open("rb") as key_file:
+                        trial_key = key_file.read(33)
+                    if len(trial_key) != 32 or trial_key in other_keys:
+                        raise ValueError("Use an independent search trial key")
+                    other_keys.append(trial_key)
+                    search_trial_bridge = Listener(("127.0.0.1", args.search_trial_port),
+                                     browser_handler(scheduler, trial_key, search=search, search_trial=True),
+                                     capacity=4)
+                    stack.callback(search_trial_bridge.close)
+
             def verify_peer(conn):
                 if peer_uid(conn) != os.geteuid():
                     raise Rejected("identity", 403)
@@ -333,7 +370,7 @@ def serve(args):
                 private_path(args.chat_bridge_key)
                 with args.chat_bridge_key.open("rb") as key_file:
                     bridge_secret = key_file.read(33)
-                if len(bridge_secret) != 32 or bridge_secret == key:
+                if len(bridge_secret) != 32 or bridge_secret in other_keys:
                     raise ValueError("Use an independent 32-byte chat bridge key")
                 other_keys.append(bridge_secret)
                 from .inventory import read_node
@@ -346,7 +383,7 @@ def serve(args):
 
                 chat_bridge = Listener(("127.0.0.1", args.chat_bridge_port),
                                        browser_handler(scheduler, bridge_secret, inventory,
-                                                       rehearsal=args.large_rehearsal), capacity=8)
+                                                       rehearsal=args.large_rehearsal, search=search), capacity=8)
                 stack.callback(chat_bridge.close)
         if args.synthetic_scheduling:
             if not args.test_loopback:
@@ -449,7 +486,7 @@ def serve(args):
                             snapshot_handler(ledger, lambda: readings.address[1]), capacity=4)
         stack.callback(readings.close)
         listeners = (admin, readings, workers) + tuple(
-            listener for listener in (local_worker, chat_bridge, operations_bridge) if listener is not None)
+            listener for listener in (local_worker, chat_bridge, operations_bridge, search_trial_bridge) if listener is not None)
         for listener in listeners:
             listener.start()
         from .host_agent import attest_readiness
@@ -492,6 +529,10 @@ def main():
             p.add_argument("--policy-port", type=int)
             p.add_argument("--policy-revision")
             p.add_argument("--policy-long-context", action="store_true")
+            p.add_argument("--search-gateway-key", type=Path)
+            p.add_argument("--search-gateway-port", type=int, default=8748)
+            p.add_argument("--search-trial-key", type=Path)
+            p.add_argument("--search-trial-port", type=int, default=8750)
             p.add_argument("--chat-bridge-key", type=Path)
             p.add_argument("--chat-bridge-port", type=int)
             p.add_argument("--operations-bridge-key", type=Path)
@@ -513,6 +554,12 @@ def main():
     trial.add_argument("revision")
     trial.add_argument("slot", choices=("fios-core", *STUDIOS))
     sub.add_parser("model-record").add_argument("report", type=Path)
+    sub.add_parser("search-operator-status")
+    sub.add_parser("search-operator-disable")
+    sub.add_parser("search-operator-enable").add_argument("report", type=Path)
+    search_approve = sub.add_parser("search-operator-approve")
+    search_approve.add_argument("receipt")
+    search_approve.add_argument("report", type=Path)
     sub.add_parser("project-mode-record").add_argument("report", type=Path)
     sub.add_parser("large-model-register").add_argument("manifest", type=Path)
     sub.add_parser("large-model-resources").add_argument("report", type=Path)
@@ -543,13 +590,13 @@ def main():
             p.add_argument("--leaf", type=Path, required=True)
     job_protocol.cli(sub)
     for action in ("project-backup", "project-restore-stage"):
-        command = sub.add_parser(action)
-        command.add_argument("--state-dir", required=True, type=Path)
-        command.add_argument("--target", required=True, type=Path)
+        checkpoint_parser = sub.add_parser(action)
+        checkpoint_parser.add_argument("--state-dir", required=True, type=Path)
+        checkpoint_parser.add_argument("--target", required=True, type=Path)
         if action == "project-backup":
-            command.add_argument("--inference-key", required=True, type=Path)
+            checkpoint_parser.add_argument("--inference-key", required=True, type=Path)
         else:
-            command.add_argument("--snapshot", required=True, type=Path)
+            checkpoint_parser.add_argument("--snapshot", required=True, type=Path)
     args = parser.parse_args()
     try:
         if args.action == "init":
@@ -606,6 +653,11 @@ def main():
                 if report.keys() != {"candidate", "comparable", "budgets", "observations"}:
                     raise ValueError("Invalid resource report")
                 data.update(report)
+            elif args.action in {"search-operator-approve", "search-operator-enable"}:
+                with args.report.open("rb") as report_file:
+                    data["report"] = json_object(report_file.read(ADMIN_LIMIT))
+                if args.action == "search-operator-approve":
+                    data["receipt"] = args.receipt
             elif args.action == "project-mode-record":
                 with args.report.open("rb") as report_file:
                     data["report"] = json_object(report_file.read(ADMIN_LIMIT))

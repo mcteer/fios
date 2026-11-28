@@ -12,6 +12,7 @@ from .conversations import ConversationStore
 from .enrollment import private_path
 from .job_ledger import JobLedger, encoded
 from .job_protocol import service_lock
+from .search_store import SearchStore
 
 MEMBERS = ("jobs.sqlite", "conversations.sqlite", "inference.key")
 
@@ -61,7 +62,7 @@ def verify(directory):
     with closing(sqlite3.connect((directory / "conversations.sqlite").as_uri() + "?mode=ro", uri=True)) as db:
         if (db.execute("PRAGMA quick_check").fetchone()[0] != "ok"
                 or db.execute("PRAGMA foreign_key_check").fetchone() is not None
-                or db.execute("PRAGMA user_version").fetchone()[0] not in (0, 1, 2, 3)):
+                or db.execute("PRAGMA user_version").fetchone()[0] not in (0, 1, 2, 3, 4)):
             raise ValueError("Incompatible content checkpoint")
     return validated_key(directory / "inference.key")
 
@@ -110,11 +111,17 @@ def restore_stage(state, snapshot, target):
         stage.mkdir(mode=0o700)
         JobLedger(state / "jobs.sqlite").backup(stage / "jobs.sqlite")
         jobs = JobLedger(stage / "jobs.sqlite")
+        with closing(jobs.connect()) as db:
+            live_debits = (db.execute("SELECT * FROM search_debits").fetchall()
+                           if db.execute("SELECT 1 FROM sqlite_master "
+                                         "WHERE name='search_debits'").fetchone() else ())
         jobs.restore(snapshot / "jobs.sqlite")
         copy_content(snapshot / "conversations.sqlite", stage / "conversations.sqlite")
         private_write(stage / "inference.key", key)
         store = ConversationStore(jobs, key)
         with store.transaction() as db:
+            SearchStore.invalidate(db)
+            db.executemany("INSERT OR IGNORE INTO main.search_debits VALUES (?,?,?)", live_debits)
             db.execute("DELETE FROM content.project_handout_approvals")
             db.execute("UPDATE content.project_approval_receipts SET state='failed' WHERE state='pending'")
         publish(stage, target)

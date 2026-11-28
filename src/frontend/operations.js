@@ -84,6 +84,10 @@ function draw(data) {
   const usage = data.usage;
   metricList.replaceChildren();
   term("Queued jobs", data.queued);
+  if (data.search) {
+    term("Web search requests", data.search.dispatch_count);
+    term("Profiles with web search", data.search.enabled_profiles);
+  }
   term("Failed or expired jobs", data.recent_errors);
   for (const direction of ["input", "output"]) {
     const totals = usage.tokens[direction];

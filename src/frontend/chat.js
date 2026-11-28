@@ -17,6 +17,16 @@ let submitting = false;
 let pending = null;
 let readVersion = 0;
 let activeStream = null;
+let searchDraft = null;
+let approvedPreview = null;
+let searchReceipt = null;
+let cancellingSearch = false;
+const searchToggle = select("web-search");
+searchToggle.checked = localStorage.getItem("fios-web-search") !== "off";
+searchToggle.addEventListener("change", () => {
+  localStorage.setItem("fios-web-search", searchToggle.checked ? "on" : "off");
+  controls();
+});
 
 async function api(action, data = null, suffix = "") {
   const response = await fetch("/api/v1/chat/" + action + suffix, data === null ? {} : {
@@ -33,7 +43,11 @@ async function api(action, data = null, suffix = "") {
 
 function report(error) {
   const messages = {
-    quota: "Conversation storage is full.",
+    quota: "A storage or search allowance was reached.",
+    invalid_query: "Use a plain search query without routing commands.",
+    search_unavailable: "Web search is unavailable.",
+    search_busy: "Web search is busy.",
+    search_stale: "Search settings changed. Preview the query again.",
     ledger_changed: "The service was restored. Reopen the conversation before retrying.",
     conversation_changed: "This conversation has changed. Reopen it before sending.",
     unqualified: "This model is unavailable.",
@@ -45,9 +59,18 @@ function report(error) {
 function controls() {
   select("large-moe-limits").hidden = alias.value !== "large-moe";
   select("inventory").disabled = alias.value !== "general-chat";
-  select("send").disabled = submitting || busy.has(currentTurn?.state) ||
+  const searchAvailable = catalog?.aliases[alias.value]?.search === true;
+  const useSearch = searchAvailable && searchToggle.checked && !(alias.value === "general-chat" && select("inventory").checked);
+  const searchInProgress = Boolean(searchDraft || searchReceipt);
+  select("search-option").hidden = !searchAvailable;
+  alias.disabled = searchInProgress;
+  searchToggle.disabled = searchInProgress;
+  promptBox.disabled = searchInProgress;
+  select("send").textContent = useSearch ? "Review web search" : "Send";
+  select("send").disabled = submitting || Boolean(searchDraft || searchReceipt) || busy.has(currentTurn?.state) ||
     !catalog?.aliases[alias.value]?.available;
   select("stop").disabled = submitting || !busy.has(currentTurn?.state) || currentTurn?.state === "stopping";
+  if (searchReceipt) select("stop").disabled = cancellingSearch;
   select("delete").disabled = submitting || conversation === null;
 }
 
@@ -107,6 +130,30 @@ async function readThread(id = conversation) {
       name.textContent = label;
       text.textContent = value;
       entry.append(name, text);
+      if (label === "fios" && turn.sources?.length) {
+        const evidence = document.createElement("ul");
+        evidence.setAttribute("aria-label", "Search excerpts");
+        for (const source of turn.sources) {
+          const item = document.createElement("li");
+          const link = document.createElement("a");
+          link.href = source.url;
+          link.rel = "noreferrer noopener";
+          link.target = "_blank";
+          link.textContent = "[" + source.id + "] " + source.title;
+          const dates = " · Retrieved " + source.retrieved +
+            (source.published ? " · Published " + source.published : "");
+          const attribution = source.provider ? " · " + source.provider + " · " + source.license : "";
+          const disclosure = document.createElement("details");
+          const summary = document.createElement("summary");
+          const excerpt = document.createElement("blockquote");
+          summary.textContent = "Read excerpt";
+          excerpt.textContent = source.excerpt;
+          disclosure.append(summary, excerpt);
+          item.append(link, document.createTextNode(dates + attribution), disclosure);
+          evidence.append(item);
+        }
+        entry.append(evidence);
+      }
       if (["completed", "succeeded"].includes(turn.state)) {
         const check = document.createElement("input");
         check.type = "checkbox";
@@ -179,13 +226,16 @@ async function streamTurn(id, job) {
 }
 
 async function openConversation(id) {
-  if (submitting) return;
+  if (submitting || searchReceipt) return;
   ++readVersion;
   activeStream?.abort();
   activeStream = null;
   conversation = id;
   currentTurn = null;
   pending = null;
+  searchDraft = null;
+  approvedPreview = null;
+  select("search-preview").hidden = true;
   thread.replaceChildren();
   statusLine.textContent = "";
   titles.textContent = "New conversation";
@@ -211,6 +261,17 @@ select("composer").addEventListener("submit", async (event) => {
       conversation = created.id;
     }
     const { key: requestKey, prompt, alias: selectedModel, incarnation, parent, inventory } = pending;
+    if (searchToggle.checked && catalog.aliases[selectedModel]?.search && !inventory) {
+      approvedPreview = null;
+      searchDraft = { id: conversation, key: requestKey, prompt, alias: selectedModel, incarnation, parent };
+      select("search-query").value = Array.from(prompt.replace(/\s+/g, " ").trim()).slice(0, 128).join("");
+      select("search-recipient").textContent = "";
+      select("search-confirm").textContent = "Preview query";
+      select("search-preview").hidden = false;
+      select("search-query").focus();
+      pending = null;
+      return;
+    }
     const turn = await api("submit", { id: conversation, key: requestKey, prompt,
       alias: selectedModel, incarnation, parent, inventory });
     currentTurn = { job: turn.job, state: "active" };
@@ -230,8 +291,89 @@ select("composer").addEventListener("submit", async (event) => {
   }
 });
 
+select("search-query").addEventListener("input", () => {
+  approvedPreview = null;
+  select("search-confirm").textContent = "Preview query";
+  select("search-recipient").textContent = "";
+});
+
+select("search-decline").addEventListener("click", () => {
+  searchDraft = null;
+  approvedPreview = null;
+  select("search-preview").hidden = true;
+  select("send").focus();
+  controls();
+});
+
+select("search-preview").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!searchDraft || submitting) return;
+  submitting = true;
+  select("search-confirm").disabled = true;
+  select("search-query").disabled = true;
+  select("search-decline").disabled = true;
+  try {
+    const query = select("search-query").value;
+    if (!approvedPreview) {
+      searchDraft.key = key();
+      approvedPreview = await api("search-preview", { ...searchDraft, query });
+      select("search-recipient").textContent =
+        "Send “" + approvedPreview.query + "” to " + approvedPreview.recipients.join(", ") + "?";
+      select("search-confirm").textContent = "Confirm and search";
+      return;
+    }
+    searchReceipt = { id: conversation, receipt: approvedPreview.id };
+    sessionStorage.setItem("fios-search-receipt", JSON.stringify(searchReceipt));
+    searchDraft = null;
+    approvedPreview = null;
+    select("search-preview").hidden = true;
+    promptBox.value = "";
+    statusLine.textContent = "Searching";
+    await api("search-confirm", searchReceipt);
+  } catch (error) {
+    report(error);
+  } finally {
+    submitting = false;
+    select("search-confirm").disabled = false;
+    select("search-query").disabled = false;
+    select("search-decline").disabled = false;
+    controls();
+  }
+});
+
+async function showSearch(result) {
+  if (!searchReceipt) return;
+  const states = { claimed: "Searching", answering: "Generating a cited answer",
+    cancelled: "Stopped", empty: "No usable search excerpts", unavailable: "Search unavailable",
+    quota: "Search allowance reached", expired: "Search confirmation expired", stale: "Search confirmation is no longer valid",
+    previewed: "Search was not confirmed", indeterminate: "Search delivery is unknown",
+    withheld: "Search answer withheld", published: "Search answer ready" };
+
+  if (!["claimed", "answering"].includes(result.state)) {
+    searchReceipt = null;
+    cancellingSearch = false;
+    sessionStorage.removeItem("fios-search-receipt");
+    if (result.state === "published") {
+      await readThread();
+      await loadHistory();
+    }
+  }
+  statusLine.textContent = states[result.state] ?? "Waiting for search";
+  controls();
+}
+
 select("stop").addEventListener("click", async () => {
   try {
+    if (searchReceipt) {
+      cancellingSearch = true;
+      controls();
+      try {
+        await showSearch(await api("search-cancel", searchReceipt));
+      } catch {
+        statusLine.textContent = "Waiting for cancellation confirmation";
+      }
+      return;
+    }
     await api("stop", { job: currentTurn.job });
     activeStream?.abort();
     activeStream = null;
@@ -251,11 +393,22 @@ select("delete").addEventListener("click", async () => {
 select("new").addEventListener("click", () => openConversation(null).catch(report));
 select("more").addEventListener("click", () => loadHistory(nextHistory).catch(report));
 alias.addEventListener("change", controls);
+select("inventory").addEventListener("change", controls);
+
+const recovered = JSON.parse(sessionStorage.getItem("fios-search-receipt") || "null");
+if (recovered) {
+  searchReceipt = recovered;
+  conversation = recovered.id;
+}
 
 async function refresh() {
   try {
+    if (searchReceipt && !submitting) {
+      const status = await api(cancellingSearch ? "search-cancel" : "search-status", searchReceipt);
+      await showSearch(status);
+    }
     await loadCatalog();
-    if (!submitting && !activeStream && busy.has(currentTurn?.state)) await readThread();
+    if (!searchReceipt && !submitting && !activeStream && busy.has(currentTurn?.state)) await readThread();
   } catch (error) { report(error); }
   setTimeout(refresh, 1000);
 }

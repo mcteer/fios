@@ -25,6 +25,7 @@ from backend.job_ledger import JobLedger
 from backend.machine_tls import context, fingerprint, management_address
 from backend.model_catalog import Catalog, Profile
 from backend.scheduler import Scheduler
+from backend.search_store import SearchStore
 from enrollment_fixtures import Signer
 from fixtures import chat_coding
 from fixtures.chat_coding import TASKS, evaluate
@@ -166,6 +167,9 @@ def qualify(args, root, resources):
     leaf = issue_remote(args, root, signer)
     ledger.change("approve", STUDIO, None, machine="edge-a",
                   pin=fingerprint(ssl.PEM_cert_to_DER_cert(leaf.read_text())))
+    if args.search_fixture:
+        qualify_search(args, catalog, store, scheduler, ledger, signer, cert, key, leaf, manifest, profile)
+        return
     identifiers = []
     for idx, task in enumerate(TASKS, start=1):
         cid = store.create("operator", f"fixture-{idx}")
@@ -249,6 +253,59 @@ def qualify(args, root, resources):
         raise RuntimeError("Existing Mini preview failed its final health check")
 
 
+def qualify_search(args, catalog, store, scheduler, ledger, signer, cert, key, leaf, manifest, profile):
+    # Seed synthetic excerpts directly into the isolated receipt store. This
+    # rehearsal verifies native placement and publication with no provider.
+    fixtures = json.loads(args.search_fixture.read_text())["cases"]
+    search = SearchStore(store)
+    receipts = []
+    for index, case in enumerate(fixtures, 1):
+        owner = f"studio-search-fixture-{index}"
+        cid = store.create(owner, "fixture")
+        intent = {"id": cid, "incarnation": catalog.jobs.context(), "parent": None, "alias": "coding",
+                  "key": "search", "prompt": case["question"], "query": "Offline search fixture"}
+        receipt = search.preview(owner, intent, "fixture", profile.revision)["id"]
+        with store.transaction() as db:
+            db.execute("UPDATE content.search_attempts SET state='claimed' WHERE id=?", (receipt,))
+        sources = [{"id": f"S{number}", "title": f"Public excerpt {number}", "excerpt": excerpt,
+                    "url": f"https://example.org/source/{number}", "retrieved": "2026-11-28T00:00:00+00:00",
+                    "published": None}
+                   for number, excerpt in enumerate(case["sources"], 1)]
+        search.enqueue(receipt, sources, lambda *_: None)
+        receipts.append((case["id"], cid, owner, receipt))
+
+    # The fixture queue is preloaded for a serial worker. Keep those isolated
+    # jobs eligible for the whole measured trial while the production deadline
+    # continues to apply to searches submitted through the UI.
+    with store.transaction() as db:
+        db.execute("UPDATE main.jobs SET expires=? WHERE json_extract(intent,'$.web_search')=1",
+                   (store.jobs.wall() + 900,))
+
+    with ExitStack() as listeners:
+        listener = Listener((args.bind, 0), worker_handler(
+            ledger, context(signer.ca, cert, key, server=True), scheduler), per_peer=3)
+        listeners.callback(listener.close)
+        listener.start()
+        configuration = {"profile": manifest, "ca": signer.ca.read_text(), "leaf": leaf.read_text(),
+                         "address": args.bind, "port": listener.address[1], "jobs": len(receipts),
+                         "budget": args.trial_budget}
+        report = json.loads(remote_python(args, "run", args.remote_root,
+                                         data=json.dumps(configuration).encode(), timeout=900))
+        scheduler.sweep()
+
+    results = []
+    for identifier, cid, owner, receipt in receipts:
+        outcome = search.status(owner, cid, receipt)
+        view = store.read(owner, cid, manifest["policy"])
+        turn, = view["turns"]
+        job = catalog.jobs.get(owner, turn["job"])
+        results.append({"id": identifier, "state": outcome["state"], "answer": turn["answer"],
+                        "sources": [item["id"] for item in turn.get("sources", [])], "cleanup": not job["slots"]})
+    print(json.dumps({"runtime": report, "synthetic_cases": results, "profile": manifest}, indent=2))
+    if preview() != b"ok\n" or not report["clean"] or not all(item["cleanup"] for item in results):
+        raise RuntimeError("Studio search cleanup or Mini health check failed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True)
@@ -257,10 +314,13 @@ def main():
     parser.add_argument("--trial-budget", type=int, default=180_000_000_000)
     parser.add_argument("--enrollment-only", action="store_true")
     parser.add_argument("--policy-config", type=Path)
+    parser.add_argument("--search-fixture", type=Path)
     args = parser.parse_args()
     if (args.host != "mcteer@fios-edge-a.local" or args.remote_root.parent != Path("/tmp")
             or not args.remote_root.name.startswith("fios-studio-trial.")):
         parser.error("This trial requires the approved Studio and dedicated staging path")
+    if args.enrollment_only and args.search_fixture:
+        parser.error("Search fixtures require a native inference trial")
     if not args.enrollment_only and args.policy_config is None:
         parser.error("The hardware trial requires the attested native publication checker")
     with tempfile.TemporaryDirectory(prefix="fios-studio-core-") as folder, ExitStack() as resources:

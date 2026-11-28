@@ -280,7 +280,9 @@ class Handler(BaseHTTPRequestHandler):
         if size > (4096 if operations else REQUEST_LIMIT):
             return self.chat_reply(413, {"reason": "too_large"})
         action = "submit" if operations else self.path[len(prefix):]
-        if action not in {"create", "delete", "stop", "submit"} and not re.fullmatch(r"project-[a-z-]{1,40}", action):
+        chat_actions = {"create", "delete", "stop", "submit",
+                        "search-preview", "search-confirm", "search-status", "search-cancel"}
+        if action not in chat_actions and not re.fullmatch(r"project-[a-z-]{1,40}", action):
             return self.chat_reply(404, {"reason": "route"})
         try:
             body = self.rfile.read(size)
