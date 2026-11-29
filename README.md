@@ -139,3 +139,15 @@ Use `make pair-test` for the portable suite and `make pair-acceptance` on fios-c
 Spec 006 reserves both Studios for a large mixture-of-experts model. Fios-core coordinates requests and publication. The private **Large MoE** choice requires an approved hardware report for the exact weights, runtime, tokenizer, checker and Studio pair. Its limit is 8,192 total tokens, including up to 1,024 generated tokens.
 
 Use `make moe-test` for placement, budget and evidence tests, and `make moe-acceptance` on fios-core for the disposable services and WebKit check. The hardware procedure covers the separate probe and full-pack approvals, rank and link interruptions, actual browser timings, withdrawal and cleanup. [Spec 006 qualification guide](specs/006-large-moe-qualification/quickstart.md)
+
+### Deep Research
+
+The Mini's private chat offers **Deep Research** when the search provider and a Studio thinking profile are qualified. Start runs a bounded search and reads eligible public results automatically. The Studio judges relevance and writes the synthesis. The Mini controls egress, checks the report, and displays the cited answer in the same chat. The owner can reopen the run, inspect source progress, or stop it.
+
+The reader is an independent OrbStack service defined in `compose.research.yaml`. It accepts public IPv4 HTTPS result addresses with query-free paths, honors supported robots rules, and skips redirects. Give it a dedicated 32-byte key, mount that key with `FIOS_READER_KEY_FILE`, and pass the same key file to the native controller using `--research-reader-key`. Use `--research-reader-port` when changing the loopback port. The Mini supervisor can monitor it with `--research-compose`, `--research-port`, and the existing `--search-ledger`. An assigned Studio can add a verified native profile with `--research-config` on its worker.
+
+The Mini's dedicated ordinary-search checker uses the verified native policy runtime for outbound queries and fitted excerpts. Configure these roles with `--search-input-policy-port`, `--search-input-policy-revision`, `--search-fitted-policy-port` and `--search-fitted-policy-revision`. The model profile's publication checker reviews the answer and citations.
+
+`make research-test` runs portable gates. `make research-acceptance` rehearses the reader and browser separately in disposable OrbStack projects. The local operator can inspect admission with `research-operator-status` or revoke it with `research-operator-disable`. Follow the isolated trial procedure before running `research-operator-enable`. [Private research qualification](specs/010-deep-research/quickstart.md)
+
+Spec 010 passed isolated qualification with Qwen3-32B on Studio B, including a live search, an approved page read, a checked citation rendered in WebKit, and operator enablement and withdrawal. The Mini and Studio A also passed the ordinary-search regression and its separate live provider trial. [Qualification results](specs/010-deep-research/tasks.md#release-verification)

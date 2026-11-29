@@ -21,6 +21,11 @@ let searchDraft = null;
 let approvedPreview = null;
 let searchReceipt = null;
 let cancellingSearch = false;
+let researchReceipt = null;
+let researchPending = null;
+let stoppingResearch = false;
+let researchVersion = 0;
+const researchMode = select("deep-research");
 const searchToggle = select("web-search");
 searchToggle.checked = localStorage.getItem("fios-web-search") !== "off";
 searchToggle.addEventListener("change", () => {
@@ -36,7 +41,9 @@ async function api(action, data = null, suffix = "") {
   });
   if (!response.ok) {
     const problem = await response.json();
-    throw new Error(problem.reason);
+    const error = new Error(problem.reason);
+    error.status = response.status;
+    throw error;
   }
   return response.json();
 }
@@ -52,25 +59,56 @@ function report(error) {
     conversation_changed: "This conversation has changed. Reopen it before sending.",
     unqualified: "This model is unavailable.",
     too_large: "This message exceeds the size limit.",
+    research_edit_topic: "Edit the question to use a public research topic and remove private details.",
+    research_unavailable: "Deep Research is unavailable.",
+    research_busy: "The research slot is busy.",
+    research_capacity: "Waiting for Studio capacity.",
+    research_scope_changed: "Research settings changed. Review the refreshed scope before starting.",
   };
   statusLine.textContent = messages[error.message] ?? "Chat is temporarily unavailable.";
 }
 
 function controls() {
   select("large-moe-limits").hidden = alias.value !== "large-moe";
-  select("inventory").disabled = alias.value !== "general-chat";
+  const research = catalog?.research;
+  const useResearch = researchMode.checked;
+  select("inventory").disabled = alias.value !== "general-chat" || useResearch;
   const searchAvailable = catalog?.aliases[alias.value]?.search === true;
   const useSearch = searchAvailable && searchToggle.checked && !(alias.value === "general-chat" && select("inventory").checked);
   const searchInProgress = Boolean(searchDraft || searchReceipt);
-  select("search-option").hidden = !searchAvailable;
-  alias.disabled = searchInProgress;
-  searchToggle.disabled = searchInProgress;
-  promptBox.disabled = searchInProgress;
-  select("send").textContent = useSearch ? "Review web search" : "Send";
-  select("send").disabled = submitting || Boolean(searchDraft || searchReceipt) || busy.has(currentTurn?.state) ||
-    !catalog?.aliases[alias.value]?.available;
+  const locked = submitting || searchInProgress || Boolean(researchReceipt);
+  select("search-option").hidden = !searchAvailable && !useResearch;
+  select("research-option").hidden = !research && !useResearch;
+  researchMode.disabled = locked || busy.has(currentTurn?.state);
+  alias.disabled = searchInProgress || useResearch;
+  searchToggle.disabled = locked;
+  promptBox.disabled = locked;
+  const disclosure = select("research-disclosure");
+  disclosure.hidden = !useResearch;
+  if (useResearch) {
+    const limits = research?.limits;
+    let message = "Deep Research is unavailable.";
+    if (!searchToggle.checked) {
+      message = "Turn on Web search to start research.";
+    } else if (research?.available && research.revision && limits) {
+      const recipients = [research.provider, research.upstream].filter(Boolean).join(" and ");
+      message = "Use a public topic. fios sends search terms to " + recipients +
+        " and reads public pages found in the results. " + research.reader_rules +
+        " Up to " + limits.searches + " searches, " + limits.reads + " page reads, " +
+        limits.seconds + " seconds, " + limits.bytes + " bytes per response and " +
+        limits.tokens + " tokens.";
+      if (research.reason === "waiting_capacity") message += " Waiting for Studio capacity.";
+    }
+    if (disclosure.textContent !== message) disclosure.textContent = message;
+  }
+  select("send").textContent = useResearch ? "Start research" : useSearch ? "Review web search" : "Send";
+  const canSend = useResearch ? searchToggle.checked && research?.available &&
+      Boolean(research.revision) && research.reason !== "waiting_capacity"
+    : catalog?.aliases[alias.value]?.available;
+  select("send").disabled = locked || busy.has(currentTurn?.state) || !canSend;
   select("stop").disabled = submitting || !busy.has(currentTurn?.state) || currentTurn?.state === "stopping";
   if (searchReceipt) select("stop").disabled = cancellingSearch;
+  if (researchReceipt) select("stop").disabled = submitting || stoppingResearch;
   select("delete").disabled = submitting || conversation === null;
 }
 
@@ -132,13 +170,20 @@ async function readThread(id = conversation) {
       entry.append(name, text);
       if (label === "fios" && turn.sources?.length) {
         const evidence = document.createElement("ul");
-        evidence.setAttribute("aria-label", "Search excerpts");
+        evidence.setAttribute("aria-label", turn.sources.some((source) => source.kind)
+          ? "Research sources" : "Search excerpts");
         for (const source of turn.sources) {
           const item = document.createElement("li");
           const link = document.createElement("a");
-          link.href = source.url;
-          link.rel = "noreferrer noopener";
-          link.target = "_blank";
+          // Persisted citations are checked on read. Keep navigation HTTPS-only at the DOM boundary.
+          try {
+            const url = new URL(source.url);
+            if (url.protocol === "https:" && !url.username && !url.password) {
+              link.href = url.href;
+              link.rel = "noreferrer noopener";
+              link.target = "_blank";
+            }
+          } catch { /* An invalid address has no navigation target. */ }
           link.textContent = "[" + source.id + "] " + source.title;
           const dates = " · Retrieved " + source.retrieved +
             (source.published ? " · Published " + source.published : "");
@@ -146,7 +191,8 @@ async function readThread(id = conversation) {
           const disclosure = document.createElement("details");
           const summary = document.createElement("summary");
           const excerpt = document.createElement("blockquote");
-          summary.textContent = "Read excerpt";
+          summary.textContent = source.kind === "page" ? "Read page passage"
+            : source.kind === "snippet" ? "Read search excerpt" : "Read excerpt";
           excerpt.textContent = source.excerpt;
           disclosure.append(summary, excerpt);
           item.append(link, document.createTextNode(dates + attribution), disclosure);
@@ -226,13 +272,14 @@ async function streamTurn(id, job) {
 }
 
 async function openConversation(id) {
-  if (submitting || searchReceipt) return;
+  if (submitting || searchReceipt || researchReceipt) return;
   ++readVersion;
   activeStream?.abort();
   activeStream = null;
   conversation = id;
   currentTurn = null;
   pending = null;
+  researchPending = null;
   searchDraft = null;
   approvedPreview = null;
   select("search-preview").hidden = true;
@@ -241,6 +288,19 @@ async function openConversation(id) {
   titles.textContent = "New conversation";
   controls();
   if (id) await readThread(id);
+  if (id && catalog?.research && conversation === id && !researchReceipt) {
+    const observed = researchVersion;
+    try {
+      const recovered = await api("research-status", { id, key: null });
+      if (conversation === id && observed === researchVersion && activeResearch.has(recovered.state)) {
+        researchMode.checked = true;
+        rememberResearch({ id, key: recovered.key ?? null });
+        await showResearch(recovered);
+      }
+    } catch (error) {
+      if (error.status !== 404) throw error;
+    }
+  }
 }
 
 function key() {
@@ -253,6 +313,10 @@ select("composer").addEventListener("submit", async (event) => {
   submitting = true;
   controls();
   try {
+    if (researchMode.checked) {
+      await startResearch();
+      return;
+    }
     if (!pending) pending = { createKey: key(), key: key(), prompt: promptBox.value,
       alias: alias.value, inventory: alias.value === "general-chat" && select("inventory").checked,
       incarnation: catalog.incarnation, parent: currentTurn?.job ?? null };
@@ -341,6 +405,151 @@ select("search-preview").addEventListener("submit", async (event) => {
   }
 });
 
+const researchStates = {
+  planning: "Planning research",
+  retrieving: "Retrieving sources",
+  evaluating: "Evaluating evidence",
+  synthesizing: "Writing the report",
+  published: "Research report ready",
+  insufficient: "The sources did not provide enough evidence",
+  cancelled: "Research stopped",
+  expired: "The research deadline elapsed",
+  indeterminate: "Research interrupted. Delivery of a request could not be confirmed.",
+  unavailable: "A research dependency is unavailable",
+  exhausted: "The research allowance was reached",
+  stale: "Research settings or the conversation changed",
+  withheld: "The research report was withheld",
+};
+const activeResearch = new Set(["planning", "retrieving", "evaluating", "synthesizing"]);
+
+function rememberResearch(receipt) {
+  researchVersion++;
+  researchReceipt = receipt;
+  if (receipt) {
+    // The opaque coordinates allow reconnect after response loss without storing the question.
+    sessionStorage.setItem("fios-research-receipt", JSON.stringify(receipt));
+  } else {
+    sessionStorage.removeItem("fios-research-receipt");
+    stoppingResearch = false;
+  }
+}
+
+function savedResearch() {
+  try {
+    const value = JSON.parse(sessionStorage.getItem("fios-research-receipt"));
+    if (value && /^[0-9a-f]{32}$/.test(value.id) &&
+        (value.key === null || /^[0-9a-f]{32}$/.test(value.key))) return value;
+  } catch { /* Ignore an obsolete or unreadable browser receipt. */ }
+  return null;
+}
+
+function renderResearchSources(sources) {
+  const list = select("research-sources");
+  const labels = { evaluating: "Evaluating", selected: "Selected", discarded: "Discarded" };
+  const rows = sources.slice(0, 15).map((source) => [
+    source.id, source.title, labels[source.state],
+  ]);
+  const signature = JSON.stringify(rows);
+  if (list.dataset.rendered !== signature) {
+    list.replaceChildren();
+    for (const [id, title, state] of rows) {
+      const item = document.createElement("li");
+      item.dataset.source = id;
+      item.textContent = title + " · " + state;
+      list.append(item);
+    }
+    list.dataset.rendered = signature;
+  }
+  select("research-progress").hidden = rows.length === 0;
+}
+
+function renderResearchRemaining(remaining) {
+  const line = select("research-remaining");
+  line.hidden = !remaining;
+  if (remaining) {
+    const { searches, reads, seconds } = remaining;
+    line.textContent = searches + " searches, " + reads + " page reads, " + seconds + " seconds remaining";
+  }
+}
+
+async function startResearch() {
+  pending = null;
+  const intent = { prompt: promptBox.value, incarnation: catalog.incarnation,
+    parent: currentTurn?.job ?? null, revision: catalog.research.revision };
+  if (!researchPending || Object.entries(intent).some(([field, value]) => researchPending[field] !== value)) {
+    researchPending = { ...intent, createKey: key(), key: key() };
+  }
+  const { createKey, ...request } = researchPending;
+  if (!conversation) conversation = (await api("create", { key: createKey })).id;
+  rememberResearch({ id: conversation, key: request.key });
+  statusLine.textContent = "Starting research";
+  try {
+    const result = await api("research-start", { id: conversation, ...request });
+    researchPending = null;
+    promptBox.value = "";
+    await showResearch(result);
+  } catch (error) {
+    const refused = (error.status >= 400 && error.status < 500) ||
+      ["research_unavailable", "research_capacity"].includes(error.message);
+    if (refused) {
+      researchPending = null;
+      rememberResearch(null);
+      if (error.status === 409) await loadCatalog();
+      report(error);
+    } else {
+      statusLine.textContent = "Waiting for research start confirmation";
+    }
+  }
+}
+
+async function showResearch(result) {
+  const receipt = researchReceipt;
+  const id = receipt?.id;
+  if (!id) return;
+  const running = activeResearch.has(result.state);
+  if (running && researchPending) {
+    researchPending = null;
+    promptBox.value = "";
+  }
+  renderResearchSources(running ? result.sources ?? [] : []);
+  renderResearchRemaining(running ? result.remaining : null);
+  let label = researchStates[result.state] ?? "Waiting for research status";
+  if (result.state === "unavailable" && result.reason === "research_capacity") {
+    label = "Studio capacity is unavailable";
+  }
+  if (!running) {
+    if (result.state === "published") {
+      researchPending = null;
+      promptBox.value = "";
+      // Keep the receipt until the browser has fetched the committed turn.
+      await readThread(id);
+      await loadHistory();
+    }
+    if (researchReceipt !== receipt) return;
+    rememberResearch(null);
+  }
+  if (conversation === id && statusLine.textContent !== label) statusLine.textContent = label;
+  controls();
+}
+
+async function updateResearch() {
+  const receipt = researchReceipt;
+  const version = researchVersion;
+  try {
+    const status = await api("research-status", receipt);
+    if (version !== researchVersion || stoppingResearch) return;
+    await showResearch(status);
+  } catch (error) {
+    if (version !== researchVersion || stoppingResearch) return;
+    if (error.status !== 404) throw error;
+    rememberResearch(null);
+    renderResearchSources([]);
+    renderResearchRemaining(null);
+    controls();
+    statusLine.textContent = "The research run could not be confirmed.";
+  }
+}
+
 async function showSearch(result) {
   if (!searchReceipt) return;
   const states = { claimed: "Searching", answering: "Generating a cited answer",
@@ -364,6 +573,22 @@ async function showSearch(result) {
 
 select("stop").addEventListener("click", async () => {
   try {
+    if (researchReceipt) {
+      const receipt = researchReceipt;
+      // Ignore any status read that started before Stop.
+      researchVersion++;
+      stoppingResearch = true;
+      controls();
+      try {
+        await showResearch(await api("research-stop", receipt));
+      } catch {
+        statusLine.textContent = "Waiting for cancellation confirmation";
+      } finally {
+        stoppingResearch = false;
+        controls();
+      }
+      return;
+    }
     if (searchReceipt) {
       cancellingSearch = true;
       controls();
@@ -385,6 +610,11 @@ select("delete").addEventListener("click", async () => {
   if (!conversation || !confirm('Delete "' + titles.textContent + '"?')) return;
   try {
     await api("delete", { id: conversation });
+    if (researchReceipt?.id === conversation) {
+      rememberResearch(null);
+      renderResearchSources([]);
+      renderResearchRemaining(null);
+    }
     await openConversation(null);
     await loadHistory();
   } catch (error) { report(error); }
@@ -394,11 +624,19 @@ select("new").addEventListener("click", () => openConversation(null).catch(repor
 select("more").addEventListener("click", () => loadHistory(nextHistory).catch(report));
 alias.addEventListener("change", controls);
 select("inventory").addEventListener("change", controls);
+researchMode.addEventListener("change", controls);
 
 const recovered = JSON.parse(sessionStorage.getItem("fios-search-receipt") || "null");
 if (recovered) {
   searchReceipt = recovered;
   conversation = recovered.id;
+}
+const recoveredResearch = savedResearch();
+if (recoveredResearch) {
+  researchReceipt = recoveredResearch;
+  conversation = recoveredResearch.id;
+  researchMode.checked = true;
+  readThread().catch(report);
 }
 
 async function refresh() {
@@ -407,8 +645,9 @@ async function refresh() {
       const status = await api(cancellingSearch ? "search-cancel" : "search-status", searchReceipt);
       await showSearch(status);
     }
+    if (researchReceipt && !submitting && !stoppingResearch) await updateResearch();
     await loadCatalog();
-    if (!searchReceipt && !submitting && !activeStream && busy.has(currentTurn?.state)) await readThread();
+    if (!searchReceipt && !researchReceipt && !submitting && !activeStream && busy.has(currentTurn?.state)) await readThread();
   } catch (error) { report(error); }
   setTimeout(refresh, 1000);
 }

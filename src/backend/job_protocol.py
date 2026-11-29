@@ -170,12 +170,16 @@ def worker_operation(scheduler, operation, node, data, *, local_peer=False):
         if local_peer:
             required |= {"memory_bytes"}
     version = data.get("version")
-    pair_capable = type(version) is int and version in (2, 3) and not local_peer and scheduler.catalog is not None
-    large_capable = pair_capable and version == 3
+    pair_capable = type(version) is int and version in (2, 3, 5, 6) and not local_peer and scheduler.catalog is not None
+    large_capable = pair_capable and version in (3, 6)
+    research_capable = (type(version) is int and version in (4, 5, 6) and not local_peer
+                        and scheduler.catalog is not None)
     if operation == "review-append" and not large_capable:
         raise Rejected("protocol_version", 409)
     if operation == "capacity" and large_capable:
         required |= {"large_revision", "single_capable"}
+    if operation == "capacity" and research_capable:
+        required |= {"research_revision", "single_capable"}
     fields = data.keys()
     if operation == "services":
         fields = fields - {"receipt", "release_receipt"}
@@ -183,7 +187,7 @@ def worker_operation(scheduler, operation, node, data, *, local_peer=False):
         fields = fields - ({"usage", "transport_evidence", "trial_measurement", "failure"} if pair_capable else {"usage", "failure"})
         if large_capable:
             fields -= {"phase_observation", "review_output"}
-    if (fields != required or (not pair_capable and (type(version) is not int or version != 1))
+    if (fields != required or (not (pair_capable or research_capable) and (type(version) is not int or version != 1))
             or data["node"] != node):
         raise Rejected("invalid")
     session = identifier(data["session"])
@@ -207,10 +211,11 @@ def worker_operation(scheduler, operation, node, data, *, local_peer=False):
                        else scheduler.jobs.transaction)
         with transaction() as db:
             if operation == "poll":
-                return scheduler.poll(db, node, session, pair_capable=pair_capable, large_capable=large_capable)
+                return scheduler.poll(db, node, session, pair_capable=pair_capable,
+                                      large_capable=large_capable, research_capable=research_capable)
             if operation != "cleaned":
                 return scheduler.assignment(db, operation, node, session, data, pair_capable=pair_capable,
-                                            large_capable=large_capable)
+                                            large_capable=large_capable, research_capable=research_capable)
             response = scheduler.cleanup(db, node, session, data)
         # A lost response can be acknowledged again only after durable release.
         if "clean_ack" in response:

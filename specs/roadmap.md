@@ -30,7 +30,7 @@ Use explicit workflow modes for chat and D&D text, and a dedicated image workflo
 
 ## Deep Research
 
-Schedule after live search (T011) and Studio operations (T009), before public release (T014). Add an opt-in web UI mode for research that needs multiple steps and current sources. Qualify a dedicated thinking model on one Studio. If the selected profile requires both, use paired placement after the RDMA milestone (T008).
+[Spec 010](010-deep-research/spec.md) follows live search (T011) and Studio operations (T009). Starting Deep Research in the Mini web UI authorizes the harness to search, read public results and pass evidence to the Studio thinking model. The final cited report appears in the same private chat. The feature passed isolated qualification with Qwen3-32B on Studio B and a live page citation in the Mini's browser. [Implementation plan](010-deep-research/plan.md) · [Tasks and verification](010-deep-research/tasks.md)
 
 Reuse the live search provider. Let the model propose bounded searches and source reads through typed tools. Apply consent, egress restrictions, and time, token and request limits outside the model. Treat retrieved material as untrusted. Show progress, cancellation and explicit errors for unavailable search or Studio capacity.
 

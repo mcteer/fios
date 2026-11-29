@@ -6,6 +6,7 @@ import secrets
 from .enrollment import Rejected, STUDIOS
 from .inventory import read_services, valid_service_report
 from .job_ledger import ACTIVE, PROFILES, RESIDENT, encoded, identifier, integer, usage_counts
+from .model_catalog import RESEARCH_ALIAS, RESEARCH_FLOOR
 from .moe_measurements import rank_phases
 from .moe_review import TrialReview
 from .operations import Operations
@@ -189,15 +190,16 @@ class Scheduler:
             raise Rejected("stale_capacity", 409)
         same_resident = (same_session and prior["revision"] == revision
                          and now <= prior["expires"])
-        large_revision = digest(data["large_revision"]) if data.get("version") == 3 else None
-        single_capable = data.get("single_capable", True)
+        large_revision = digest(data["large_revision"]) if data.get("version") in (3, 6) else None
+        research_revision = digest(data["research_revision"]) if data.get("version") in (4, 5, 6) else None
+        single_capable = data.get("single_capable", research_revision is None)
         if type(single_capable) is not bool:
             raise Rejected("invalid")
         self.capacity[slot] = dict(session=session, sequence=seq, available=available,
                                    revision=revision, pressure=pressure, sampled_at=sampled, received=now,
                                    received_wall=self.wall(),
-                                   pair_capable=data.get("version") in (2, 3), large_revision=large_revision,
-                                   single_capable=single_capable,
+                                   pair_capable=data.get("version") in (2, 3, 5, 6), large_revision=large_revision,
+                                   single_capable=single_capable, research_revision=research_revision,
                                    expires=now + 30 - max(0, wall - sampled),
                                    idle=prior["idle"] if same_resident else now)
         return {}
@@ -240,6 +242,9 @@ class Scheduler:
     def inference_profile(self, db, intent):
         if self.catalog is None:
             return None
+        # Research answers are private child results. Use the dedicated route for both directions.
+        if (intent["alias"] == RESEARCH_ALIAS) != ("research_run" in intent):
+            return None
         profile = (self.catalog.rehearsal_profile(db) if "rehearsal" in intent
                    else self.catalog.active(db, intent["alias"]))
         if "rehearsal" in intent and profile and profile["rehearsal"] != intent["rehearsal"]:
@@ -256,6 +261,13 @@ class Scheduler:
             return profile
         return None
 
+    @staticmethod
+    def research_fit(capacity, profile, slot, *, preparing=True):
+        # The ceiling leaves headroom both before load and during worker lease renewals.
+        reserve = profile["peaks"][slot] if preparing else 0
+        return (slot in STUDIOS and capacity.get("research_revision") == profile["revision"]
+                and capacity["available"] >= reserve + RESEARCH_FLOOR)
+
     def eligible(self, db, intent, *, check_holds=True):
         held = {row[0] for row in db.execute("SELECT slot FROM holds")} if check_holds else set()
         if self.operations:
@@ -270,8 +282,9 @@ class Scheduler:
             for slot, peak in profile["peaks"].items():
                 cap = self.fresh(slot)
                 if (slot not in held and cap and cap["pressure"] == "normal" and cap["available"] >= peak
+                        and (profile["alias"] != RESEARCH_ALIAS or self.research_fit(cap, profile, slot))
                         and (profile.get("placement") != PAIR_ONLY or cap["large_revision"] == profile["revision"])
-                        and ("devices" in profile or cap["single_capable"])):
+                        and ("devices" in profile or cap["single_capable"] or profile["alias"] == RESEARCH_ALIAS)):
                     fit.append((cap["revision"] != profile["revision"], slot))
             if "devices" in profile:
                 return list(STUDIOS) if (len(fit) == len(STUDIOS)
@@ -396,6 +409,10 @@ class Scheduler:
                         "enabled_profiles": db.execute(
                             "SELECT count(*) FROM search_qualifications WHERE incarnation=?",
                             (self.jobs.incarnation(db),)).fetchone()[0]}
+            research = getattr(self, "research", None)
+            if research is not None:
+                with research.chats.transaction(write=False) as db:
+                    result["research"] = research.metrics(db)
             return result
 
     def operate(self, role, actor, request):
@@ -495,7 +512,7 @@ class Scheduler:
                 views.append(view)
             return views
 
-    def allocate(self, db, caller, *, pair_capable=False, large_capable=False):
+    def allocate(self, db, caller, *, pair_capable=False, large_capable=False, research_capable=False):
         # Only grant for the chosen slot's poll. An ineligible caller cannot move
         # the queue or create a reservation on another worker's behalf.
         rows = db.execute("SELECT * FROM jobs WHERE state='queued' AND expires>? ORDER BY position",
@@ -505,6 +522,8 @@ class Scheduler:
             if intent["resource_class"] == "pair_trial" and not pair_capable:
                 continue
             if ("stage_approval" in intent or intent.get("alias") == "large-moe") and not large_capable:
+                continue
+            if intent.get("alias") == RESEARCH_ALIAS and not research_capable:
                 continue
             slots = self.eligible(db, intent)
             if caller not in slots or (len(slots) > 1 and intent["resource_class"] == "inference"
@@ -522,10 +541,11 @@ class Scheduler:
             self.jobs.transition(db, job, "preparing", "reserved")
             return
 
-    def poll(self, db, slot, session, *, pair_capable=False, large_capable=False):
+    def poll(self, db, slot, session, *, pair_capable=False, large_capable=False, research_capable=False):
         hold = db.execute("SELECT * FROM holds WHERE slot=?", (slot,)).fetchone()
         if hold is None and self.fresh(slot) and not self.jobs.restoring(db):
-            self.allocate(db, slot, pair_capable=pair_capable, large_capable=large_capable)
+            self.allocate(db, slot, pair_capable=pair_capable, large_capable=large_capable,
+                          research_capable=research_capable)
             hold = db.execute("SELECT * FROM holds WHERE slot=?", (slot,)).fetchone()
             cap = self.fresh(slot)
             draining = self.operations.draining(db) if self.operations else set()
@@ -579,6 +599,10 @@ class Scheduler:
                 result["project_context"] = True
             if intent.get("web_search"):
                 result["search_context"] = True
+            if "research_run" in intent:
+                if not research_capable:
+                    raise Rejected("protocol_version", 409)
+                result["research_context"] = True
             if profile and "devices" in profile:
                 if not pair_capable:
                     raise Rejected("protocol_version", 409)
@@ -673,7 +697,8 @@ class Scheduler:
                 raise Rejected("fenced", 409)
         return profile
 
-    def assignment(self, db, operation, slot, session, data, *, pair_capable=False, large_capable=False):
+    def assignment(self, db, operation, slot, session, data, *, pair_capable=False,
+                   large_capable=False, research_capable=False):
         job, grant = identifier(data["job"]), identifier(data["grant"])
         generation = integer(data["generation"], 1, 2**63 - 1)
         if data["epoch"] != self.epoch:
@@ -687,6 +712,8 @@ class Scheduler:
             profile = self.inference_profile(db, intent)
             if not profile or slot not in profile["peaks"]:
                 raise Rejected("fenced", 409)
+        if profile and profile["alias"] == RESEARCH_ALIAS and not research_capable:
+            raise Rejected("protocol_version", 409)
         paired = profile and "devices" in profile
         if paired and not pair_capable:
             raise Rejected("protocol_version", 409)
@@ -745,9 +772,10 @@ class Scheduler:
                 if large:
                     allowed_failures.add("unsafe_rank_resources")
                 project_work = "qualification" in intent
-                if (large and trial) or project_work:
+                research_work = "research_run" in intent
+                if (large and trial) or project_work or research_work:
                     allowed_failures.add("context_limit")
-                if (not (trial or paired or project_work) or data["result"] != "failed"
+                if (not (trial or paired or project_work or research_work) or data["result"] != "failed"
                         or data["failure"] not in allowed_failures):
                     raise Rejected("invalid_failure")
                 settlement["failure"] = data["failure"]
@@ -779,6 +807,9 @@ class Scheduler:
             if large and profile and not self.trial_capacity(slot, budget,
                     preparing=row["state"] == "preparing", large_revision=intent["profile"]):
                 raise Rejected("stale_capacity", 409)
+            if (profile and profile["alias"] == RESEARCH_ALIAS
+                    and not self.research_fit(capacity, profile, slot, preparing=operation == "ready")):
+                raise Rejected("stale_capacity", 409)
             if profile and operation == "ready" and capacity["available"] < profile["peaks"][slot]:
                 raise Rejected("stale_capacity", 409)
         if operation == "ready":
@@ -809,9 +840,14 @@ class Scheduler:
             if row["state"] != "running":
                 raise Rejected("not_started", 409)
             if profile and row["reporter"] == slot and settlement["result"] == "ok":
-                if (self.dispatch is None or not db.execute(
-                        "SELECT 1 FROM content.segments WHERE job=? AND policy=?",
-                        (job, profile["policy"])).fetchone()):
+                if self.dispatch is None:
+                    raise Rejected("unpublished", 409)
+                if "research_run" in intent:
+                    ready = self.dispatch.research_result_ready(db, job, profile["policy"])
+                else:
+                    ready = db.execute("SELECT 1 FROM content.segments WHERE job=? AND policy=?",
+                                       (job, profile["policy"])).fetchone()
+                if not ready:
                     raise Rejected("unpublished", 409)
             receipts[slot] = settlement
             db.execute("UPDATE jobs SET receipts=? WHERE id=?", (encoded(receipts), job))

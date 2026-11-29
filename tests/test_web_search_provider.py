@@ -90,3 +90,42 @@ class ProviderTests(unittest.TestCase):
                     result.result(timeout=1)
         finally:
             self.release.set()
+
+
+class SearchGatewayCancellationTests(unittest.TestCase):
+    def test_cancelled_control_connection_blocks_waiting_engine_callback(self):
+        from contextlib import closing
+        from http.client import HTTPConnection
+        from http.server import HTTPServer
+        from pathlib import Path
+        import runpy
+        import socket
+        import threading
+        import time
+        from unittest.mock import Mock, patch
+
+        namespace = runpy.run_path(str(Path(__file__).resolve().parents[1] / "ops/search/gateway.py"))
+        application = namespace["Upstream"]
+        globals_ = application.do_GET.__globals__
+        dial = Mock(side_effect=AssertionError("Cancelled query reached upstream connection"))
+        control, mini = socket.socketpair()
+        with control, mini:
+            self.assertTrue(namespace["connected"](control))
+            mini.shutdown(socket.SHUT_RDWR)
+            # Simulate the Mini closing its control socket while the internal
+            # search engine still holds a queued callback.
+            globals_["STATE"].update(query="public test", client=control, expires=time.monotonic() + 5)
+            self.assertFalse(namespace["connected"](control))
+            with HTTPServer(("127.0.0.1", 0), application) as server, patch.dict(
+                    globals_, {"PublicConnection": dial}):
+                thread = threading.Thread(target=server.handle_request)
+                thread.start()
+                try:
+                    with closing(HTTPConnection("127.0.0.1", server.server_port, timeout=2)) as callback:
+                        callback.request("GET", "/api/v1/search/?s=public+test")
+                        with callback.getresponse() as response:
+                            self.assertEqual(response.status, 403)
+                finally:
+                    thread.join(3)
+                self.assertFalse(thread.is_alive())
+            dial.assert_not_called()

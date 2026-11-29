@@ -128,6 +128,11 @@ def admin_handler(ledger, openssl, ca, operator, scheduler=None):
                 if service is None:
                     raise Rejected("search_unavailable", 503)
                 result = service.operator(action, data)
+            elif isinstance(action, str) and action.startswith("research-operator-"):
+                service = getattr(scheduler, "research", None)
+                if service is None:
+                    raise Rejected("research_unavailable", 503)
+                result = service.operator(action, data)
             elif action == "project-mode-record":
                 from .project_modes import record
 
@@ -248,6 +253,23 @@ def serve(args):
         raise ValueError("Inference requires a pinned policy endpoint and its own scheduler mode")
     if (args.policy_port is not None or args.policy_revision is not None) and not args.inference_key:
         raise ValueError("A policy endpoint requires inference configuration")
+    search_policy_port = args.search_input_policy_port
+    search_policy_revision = args.search_input_policy_revision
+    search_fitted_port = args.search_fitted_policy_port
+    search_fitted_revision = args.search_fitted_policy_revision
+    for port, revision in ((search_policy_port, search_policy_revision),
+                           (search_fitted_port, search_fitted_revision)):
+        if port is None and revision is None:
+            continue
+        if (not args.search_gateway_key or not args.inference_key or port is None
+                or not 1 <= port <= 65535 or port == args.policy_port
+                or not re.fullmatch(r"[a-f0-9]{64}", revision or "")):
+            raise ValueError("Search policy requires a distinct loopback endpoint and pinned revision")
+    if search_fitted_port is not None and search_policy_port is None:
+        raise ValueError("A dedicated fitted search policy requires a pinned outbound search policy")
+    if search_fitted_port is not None and search_fitted_port == search_policy_port:
+        if search_fitted_revision != search_policy_revision:
+            raise ValueError("Search policies sharing an endpoint must use the same revision")
     if bool(args.chat_bridge_key) != bool(args.chat_bridge_port) or (
             args.chat_bridge_key and not args.inference_key):
         raise ValueError("The chat bridge requires an explicit key, port and inference configuration")
@@ -276,9 +298,11 @@ def serve(args):
         stack.enter_context(job_protocol.service_lock(directory))
         scheduler = None
         local_worker = None
-        chat_bridge = operations_bridge = search_trial_bridge = None
+        chat_bridge = operations_bridge = search_trial_bridge = research_trial_bridge = None
         other_keys = []
         if args.inference_key:
+            from functools import partial
+
             from agent.text_policy import LoopbackPolicy
             from .chat_dispatch import Dispatch
             from .conversations import ConversationStore
@@ -316,9 +340,14 @@ def serve(args):
                 rehearsal_directory = Path(stack.enter_context(tempfile.TemporaryDirectory(
                     prefix="moe-rehearsal-", dir=directory)))
             store = ConversationStore(jobs, key, catalog=catalog, directory=rehearsal_directory)
+            input_checker = (partial(LoopbackPolicy(search_policy_port), revision=search_policy_revision)
+                             if search_policy_port is not None else None)
+            fitted_checker = (partial(LoopbackPolicy(search_fitted_port), revision=search_fitted_revision)
+                              if search_fitted_port is not None else None)
             scheduler.dispatch = Dispatch(
                 scheduler, store, LoopbackPolicy(args.policy_port, long_context=args.policy_long_context),
-                policy_revision=args.policy_revision, long_context=args.policy_long_context)
+                policy_revision=args.policy_revision, long_context=args.policy_long_context,
+                search_input_checker=fitted_checker)
 
             search = None
             if args.search_gateway_key:
@@ -334,10 +363,10 @@ def serve(args):
                 if len(search_key) != 32 or search_key in other_keys:
                     raise ValueError("Use an independent search gateway key")
                 other_keys.append(search_key)
-                digest = deployment_digest()
+                digest = deployment_digest(search_policy_revision, search_fitted_revision)
                 search = SearchService(scheduler, SearxProvider(args.search_gateway_port, "mwmbl",
                                        secret=search_key.hex()), digest, ("SearXNG on fios-core", "api.mwmbl.org"),
-                                       SearchQualification(store, digest))
+                                       SearchQualification(store, digest), input_checker=input_checker)
                 scheduler.search = search
                 stack.callback(search.close)
                 if args.search_trial_key:
@@ -351,6 +380,34 @@ def serve(args):
                                      browser_handler(scheduler, trial_key, search=search, search_trial=True),
                                      capacity=4)
                     stack.callback(search_trial_bridge.close)
+
+            if args.research_reader_key:
+                from .research_qualification import ResearchQualification, configuration_digest
+                from .research_reader import PageReader
+                from .research_service import ResearchService
+
+                if search is None or not args.chat_bridge_key:
+                    raise ValueError("Research requires the private chat and search bridges")
+                private_path(args.research_reader_key)
+                with args.research_reader_key.open("rb") as key_file:
+                    reader_key = key_file.read(33)
+                if len(reader_key) != 32 or reader_key in other_keys:
+                    raise ValueError("Use an independent research reader key")
+                other_keys.append(reader_key)
+                binding = configuration_digest(search.destination, args.research_reader_port)
+                scheduler.research = ResearchService(scheduler, search,
+                    PageReader(args.research_reader_port, reader_key.hex()), ResearchQualification(store, binding))
+                stack.callback(scheduler.research.close)
+                if args.research_trial_key:
+                    private_path(args.research_trial_key)
+                    with args.research_trial_key.open("rb") as key_file:
+                        trial_key = key_file.read(33)
+                    if len(trial_key) != 32 or trial_key in other_keys:
+                        raise ValueError("Use an independent research trial key")
+                    other_keys.append(trial_key)
+                    research_trial_bridge = Listener(("127.0.0.1", args.research_trial_port),
+                        browser_handler(scheduler, trial_key, research_trial=True), capacity=4)
+                    stack.callback(research_trial_bridge.close)
 
             def verify_peer(conn):
                 if peer_uid(conn) != os.geteuid():
@@ -486,7 +543,7 @@ def serve(args):
                             snapshot_handler(ledger, lambda: readings.address[1]), capacity=4)
         stack.callback(readings.close)
         listeners = (admin, readings, workers) + tuple(
-            listener for listener in (local_worker, chat_bridge, operations_bridge, search_trial_bridge) if listener is not None)
+            listener for listener in (local_worker, chat_bridge, operations_bridge, search_trial_bridge, research_trial_bridge) if listener is not None)
         for listener in listeners:
             listener.start()
         from .host_agent import attest_readiness
@@ -531,6 +588,14 @@ def main():
             p.add_argument("--policy-long-context", action="store_true")
             p.add_argument("--search-gateway-key", type=Path)
             p.add_argument("--search-gateway-port", type=int, default=8748)
+            p.add_argument("--search-input-policy-port", type=int)
+            p.add_argument("--search-input-policy-revision")
+            p.add_argument("--search-fitted-policy-port", type=int)
+            p.add_argument("--search-fitted-policy-revision")
+            p.add_argument("--research-reader-key", type=Path)
+            p.add_argument("--research-reader-port", type=int, default=8751)
+            p.add_argument("--research-trial-key", type=Path)
+            p.add_argument("--research-trial-port", type=int, default=8752)
             p.add_argument("--search-trial-key", type=Path)
             p.add_argument("--search-trial-port", type=int, default=8750)
             p.add_argument("--chat-bridge-key", type=Path)
@@ -557,6 +622,12 @@ def main():
     sub.add_parser("search-operator-status")
     sub.add_parser("search-operator-disable")
     sub.add_parser("search-operator-enable").add_argument("report", type=Path)
+    sub.add_parser("research-operator-status")
+    sub.add_parser("research-operator-disable")
+    sub.add_parser("research-operator-enable").add_argument("report", type=Path)
+    research_arm = sub.add_parser("research-operator-arm")
+    research_arm.add_argument("report", type=Path)
+    research_arm.add_argument("scope", type=Path)
     search_approve = sub.add_parser("search-operator-approve")
     search_approve.add_argument("receipt")
     search_approve.add_argument("report", type=Path)
@@ -575,9 +646,9 @@ def main():
     stage_check.add_argument("stage", choices=("probe", "full"))
     for action in ("model-promote", "model-withdraw"):
         p = sub.add_parser(action)
-        from .model_catalog import ALIASES
+        from .model_catalog import MODEL_ALIASES
 
-        p.add_argument("alias", choices=ALIASES)
+        p.add_argument("alias", choices=MODEL_ALIASES)
         p.add_argument("--expected", required=action == "model-withdraw")
         if action == "model-promote":
             p.add_argument("revision")
@@ -658,6 +729,12 @@ def main():
                     data["report"] = json_object(report_file.read(ADMIN_LIMIT))
                 if args.action == "search-operator-approve":
                     data["receipt"] = args.receipt
+            elif args.action in {"research-operator-arm", "research-operator-enable"}:
+                with args.report.open("rb") as report_file:
+                    data["report"] = json_object(report_file.read(ADMIN_LIMIT))
+                if args.action == "research-operator-arm":
+                    with args.scope.open("rb") as scope_file:
+                        data["scope"] = json_object(scope_file.read(ADMIN_LIMIT))
             elif args.action == "project-mode-record":
                 with args.report.open("rb") as report_file:
                     data["report"] = json_object(report_file.read(ADMIN_LIMIT))

@@ -32,6 +32,11 @@
     </details>
     <div id="thread" aria-label="Conversation" aria-live="off"></div>
     <p id="status" role="status"></p>
+    <p id="research-remaining" hidden></p>
+    <section id="research-progress" aria-labelledby="research-sources-heading" hidden>
+      <h3 id="research-sources-heading">Sources under review</h3>
+      <ul id="research-sources"></ul>
+    </section>
     <form id="composer">
       <label for="alias">Model</label>
       <select id="alias" name="alias" aria-describedby="large-moe-limits">
@@ -43,6 +48,9 @@
       <span id="large-moe-limits" hidden>8,192 tokens total, up to 1,024 generated</span>
       <label><input id="inventory" type="checkbox"> Include cluster status</label>
       <label id="search-option" hidden><input id="web-search" type="checkbox" checked> Web search</label>
+      <label id="research-option" hidden><input id="deep-research" type="checkbox"
+        aria-describedby="research-disclosure"> Deep Research</label>
+      <p id="research-disclosure" hidden></p>
       <label for="prompt">Message</label>
       <textarea id="prompt" name="prompt" rows="4" required maxlength="16384"></textarea>
       <button id="send" type="submit" disabled>Send</button>

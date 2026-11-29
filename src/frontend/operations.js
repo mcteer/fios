@@ -88,6 +88,11 @@ function draw(data) {
     term("Web search requests", data.search.dispatch_count);
     term("Profiles with web search", data.search.enabled_profiles);
   }
+  if (data.research) {
+    term("Deep Research", data.research.enabled ? "Enabled" : "Unavailable");
+    term("Research runs", `${data.research.active} active · ${data.research.published} published`);
+    term("Research reader requests", data.research.page_dispatches);
+  }
   term("Failed or expired jobs", data.recent_errors);
   for (const direction of ["input", "output"]) {
     const totals = usage.tokens[direction];

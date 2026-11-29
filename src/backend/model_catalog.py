@@ -12,8 +12,11 @@ from .job_ledger import EXECUTORS, encoded, identifier, integer
 from .pair_trial import PAIR_ONLY, digest, paired_rdma, transport_observation
 
 LARGE_ALIAS = "large-moe"
+RESEARCH_ALIAS = "deep-research"
+RESEARCH_FLOOR = 32 * 1024**3
 LARGE_DEADLINE = 900
 ALIASES = ("general-chat", "coding", "paired-coding", LARGE_ALIAS)
+MODEL_ALIASES = (*ALIASES, RESEARCH_ALIAS)
 MINI_CEILING = 6_000_000_000
 
 
@@ -81,6 +84,7 @@ class Profile:
             raise Rejected("invalid_profile")
         alias = document.get("alias")
         large = alias == LARGE_ALIAS
+        research = alias == RESEARCH_ALIAS
         paired = large or alias == "paired-coding"
         if paired:
             fields.add("devices")
@@ -94,7 +98,8 @@ class Profile:
                     or len({digest(value) for value in devices.values()}) != 2):
                 raise Rejected("invalid_profile")
         host_classes = {"general-chat": "m4-pro-mini", "coding": "m3-ultra-studio",
-                        "paired-coding": "m3-ultra-pair", LARGE_ALIAS: "m3-ultra-pair"}
+                        "paired-coding": "m3-ultra-pair", LARGE_ALIAS: "m3-ultra-pair",
+                        RESEARCH_ALIAS: "m3-ultra-studio"}
         if not isinstance(alias, str) or alias not in host_classes or (
                 host_classes[alias] != document["host_class"]):
             raise Rejected("invalid_profile")
@@ -109,9 +114,14 @@ class Profile:
         integer(document["output"], 1, total - 1)
         if large and (total > 8192 or document["output"] > 1024):
             raise Rejected("invalid_profile")
+        if research and (total > 8192 or document["output"] > 2048):
+            raise Rejected("invalid_profile")
         settings = document["settings"]
         allowed_settings = ({"temperature"}, {"temperature", "no_thinking"}) if paired else ({"temperature"},)
+        if research:
+            allowed_settings = ({"temperature", "enable_thinking"},)
         if (not isinstance(settings, dict) or settings.keys() not in allowed_settings
+                or (research and settings["enable_thinking"] is not True)
                 or ("no_thinking" in settings and type(settings["no_thinking"]) is not bool)):
             raise Rejected("invalid_profile")
         temperature = settings["temperature"]
@@ -769,7 +779,7 @@ class Catalog:
         return profile
 
     def inspect(self, db):
-        return {alias: self.active(db, alias) for alias in ALIASES}
+        return {alias: self.active(db, alias) for alias in MODEL_ALIASES}
 
     def invalidate_runtime_promotions(self, db, host):
         rows = db.execute("SELECT alias,revision,synthetic FROM model_aliases").fetchall()
@@ -794,7 +804,7 @@ class Catalog:
         return {**dict(row), "passed": bool(row["passed"]), "report": json.loads(row["report"])}
 
     def change(self, alias, expected, revision, *, synthetic=False):
-        if alias not in ALIASES or type(synthetic) is not bool:
+        if alias not in MODEL_ALIASES or type(synthetic) is not bool:
             raise Rejected("invalid_profile")
         with self.jobs.transaction() as db:
             previous = db.execute("SELECT revision FROM model_aliases WHERE alias=? AND synthetic=?",

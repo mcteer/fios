@@ -14,7 +14,7 @@ import time
 from backend.search_service import PUBLIC_FIXTURE
 
 
-def run(report, evidence):
+def run(report, evidence, result):
     with TemporaryDirectory(prefix="fios-search-live-") as temp:
         key = Path(temp) / "gateway.key"
         key.touch(mode=0o600)
@@ -27,6 +27,8 @@ def run(report, evidence):
                "FIOS_SEARCH_GATEWAY_GID": str(os.getgid()), "FIOS_SEARCH_CANARY_PORT": str(port),
                "FIOS_SEARCH_CANARY_KEY_FILE": str(key), "FIOS_SEARCH_CANARY_REPORT": str(report),
                "FIOS_SEARCH_TRIAL_OUTPUT": str(evidence)}
+        if result:
+            env["FIOS_SEARCH_CANARY_RESULT"] = str(result)
         compose = ["docker", "--context", "orbstack", "compose", "-p", "fios-live-search-" + secrets.token_hex(5),
                    "-f", "compose.search.yaml"]
         try:
@@ -56,7 +58,8 @@ if __name__ == "__main__":
     parser.add_argument("--confirm-query", required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--evidence", type=Path, required=True)
+    parser.add_argument("--result", type=Path, help="Write the redacted release verdict to a new file")
     args = parser.parse_args()
-    if args.confirm_query != PUBLIC_FIXTURE or args.evidence.exists():
+    if args.confirm_query != PUBLIC_FIXTURE or args.evidence.exists() or (args.result and args.result.exists()):
         parser.error("Confirm the exact public fixture and use a new evidence path")
-    run(args.report, args.evidence)
+    run(args.report, args.evidence, args.result)
