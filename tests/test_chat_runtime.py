@@ -167,6 +167,32 @@ time.sleep(30)
                 runtime.launch()
 
 
+class ResearchWorkerTests(unittest.TestCase):
+    def test_research_offer_selects_separate_runtime_and_preserves_context(self):
+        from agent.inference_worker import InferenceWorker
+
+        messages = [{"role": "user", "content": "Synthetic research question"}]
+        work = []
+
+        class ResearchRuntime:
+            revision = "a" * 64
+
+            def generate(self, revision, prompt, input_limit, output_limit, deadline, **settings):
+                work.append((revision, prompt, input_limit, output_limit, deadline, settings))
+                return "Candidate", {}
+
+        class Worker(InferenceWorker):
+            def messages(self, grant, operation="prompt"):
+                return messages, (6144, 2048)
+
+        worker = Worker(None, None, None, object(), research_runtime=ResearchRuntime())
+        start = {"research_context": True, "profile": ResearchRuntime.revision}
+        result = worker.generate(start, {}, 60)
+        self.assertEqual(result, ("Candidate", {}, {}))
+        self.assertEqual(work, [(ResearchRuntime.revision, messages, 6144, 2048, 60,
+                                 {"reject_truncated": True, "preserve_context": True})])
+
+
 class PairedWorkerBarrierTests(unittest.TestCase):
     def test_prepared_rank_starts_when_peer_arrives_on_later_poll(self):
         from agent.inference_worker import InferenceWorker

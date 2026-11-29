@@ -35,6 +35,8 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
 .chat-workspace form { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
 .chat-workspace textarea { width: 100%; font: inherit; }
 .chat-workspace label[for="prompt"] { flex-basis: 100%; }
+.chat-workspace #research-disclosure { flex-basis: 100%; margin-block: 0; }
+.chat-workspace #research-sources { overflow-wrap: anywhere; }
 .chat-workspace article { padding: .8rem 0; border-bottom: 1px solid #8885; }
 .chat-workspace pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-workspace button:disabled { opacity: .65; }

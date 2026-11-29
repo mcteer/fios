@@ -79,6 +79,7 @@ def main():
     parser.add_argument("--test-loopback", action="store_true")
     parser.add_argument("--inference-config", type=Path)
     parser.add_argument("--pair-config", type=Path)
+    parser.add_argument("--research-config", type=Path)
     parser.add_argument("--inference-socket", type=Path)
     parser.add_argument("--runtime-state", type=Path)
     parser.add_argument("--recover-orbstack", action="store_true")
@@ -90,7 +91,9 @@ def main():
     parser.add_argument("--search-compose", type=Path)
     parser.add_argument("--search-ledger", type=Path)
     parser.add_argument("--search-port", type=int, default=8748)
-    parser.add_argument("--retry-recovery", choices=("orbstack", "management-agent", "preview", "search"))
+    parser.add_argument("--research-compose", type=Path)
+    parser.add_argument("--research-port", type=int, default=8751)
+    parser.add_argument("--retry-recovery", choices=("orbstack", "management-agent", "preview", "search", "research-reader"))
     parser.add_argument("--operation-requests", type=Path)
     parser.add_argument("--operation-receipts", type=Path)
     parser.add_argument("--operation-key", type=Path)
@@ -98,15 +101,15 @@ def main():
     parser.add_argument("--release-receipts", type=Path)
     parser.add_argument("--operations-capacity", action="store_true")
     args = parser.parse_args()
-    if args.search_compose and (args.node != "fios-core" or not args.search_ledger):
+    if (args.search_compose or args.research_compose) and (args.node != "fios-core" or not args.search_ledger):
         parser.error("The search supervisor requires a Mini Compose file and private ledger")
-    if not 1 <= args.search_port <= 65535:
+    if not all(1 <= port <= 65535 for port in (args.search_port, args.research_port)):
         parser.error("Use a valid loopback search port")
     if args.preview_compose and args.node != "fios-core":
         parser.error("The preview runs only on the Mini")
-    if (args.management_compose or args.preview_compose or args.search_compose or args.retry_recovery) and not args.supervisor_state:
+    if (args.management_compose or args.preview_compose or args.search_compose or args.research_compose or args.retry_recovery) and not args.supervisor_state:
         parser.error("Managed services require a private supervisor state directory")
-    if (args.management_compose or args.preview_compose or args.search_compose) and not args.recover_orbstack:
+    if (args.management_compose or args.preview_compose or args.search_compose or args.research_compose) and not args.recover_orbstack:
         parser.error("Managed containers require the native OrbStack supervisor")
     if args.management_release and not args.management_compose:
         parser.error("A management release requires the approved Compose configuration")
@@ -124,14 +127,15 @@ def main():
                 or not args.release_requests.is_dir() or not args.release_receipts.is_dir()
                 or args.release_requests.resolve() == args.release_receipts.resolve()):
             parser.error("The enrolled worker's release relay requires two installed directions")
-    if args.operations_capacity and (not args.remote or args.inference_config or args.pair_config):
+    has_runtime = args.inference_config or args.pair_config or args.research_config
+    if args.operations_capacity and (not args.remote or has_runtime):
         parser.error("Operations capacity reporting applies to an enrolled worker without inference")
-    if args.recover_orbstack and (not args.watch or args.remote or args.inference_config or args.pair_config):
+    if args.recover_orbstack and (not args.watch or args.remote or has_runtime):
         parser.error("OrbStack recovery requires the native telemetry watch process")
-    if args.pair_config and (not args.remote or args.node == "fios-core"):
-        parser.error("Paired execution requires an enrolled native Studio worker")
+    if (args.pair_config or args.research_config) and (not args.remote or args.node == "fios-core"):
+        parser.error("Paired or research execution requires an enrolled native Studio worker")
     try:
-        if args.inference_config or args.pair_config:
+        if has_runtime:
             from agent.inference_worker import run_host
 
             def observe_runtime(node):
@@ -176,7 +180,8 @@ def main():
                                             preview=args.preview_compose, management_release=args.management_release,
                                             node=args.node, management_port=args.management_port,
                                             search=args.search_compose, search_ledger=args.search_ledger,
-                                            search_port=args.search_port)
+                                            search_port=args.search_port, research_reader=args.research_compose,
+                                            research_port=args.research_port)
         while True:
             publish(args.directory, observe(args.node))
             if not args.watch:

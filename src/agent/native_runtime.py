@@ -14,7 +14,7 @@ import time
 
 from backend.enrollment import Rejected, private_path
 from backend.job_ledger import encoded
-from backend.model_catalog import Profile
+from backend.model_catalog import Profile, RESEARCH_ALIAS
 from .publication_prompt import prompt_digest
 from .inference import generate_text
 
@@ -65,7 +65,7 @@ def deployment_stamp(engine, model):
     return signature
 
 
-def verify_environment(engine, manifest, entry, executable_digest, *, paired=False, large=False):
+def verify_environment(engine, manifest, entry, executable_digest, *, paired=False, large=False, research=False):
     """Pin installed package contents and launcher alongside the interpreter."""
     file = Path(manifest)
     private_path(file)
@@ -103,6 +103,9 @@ def verify_environment(engine, manifest, entry, executable_digest, *, paired=Fal
             name: digest_file(Path(__file__).with_name(name))
             for name in ("native_runtime.py", "macos_memory.py", "moe_watchdog.py", "rank_monitor.py")
         })
+    if research:
+        identity["research"] = {name: digest_file(Path(__file__).with_name(name)) for name in
+                                ("native_runtime.py", "inference_worker.py")}
     return manifest_digest(identity)
 
 
@@ -148,6 +151,7 @@ class NativeRuntime:
         self.revision, self.entry, self.port = config["revision"], entry, config["port"]
         self.profile_document = None
         self.temperature = 0
+        self.enable_thinking = False
         self.limits = None
         self.verified_deployment = None
         if purpose:
@@ -156,12 +160,15 @@ class NativeRuntime:
             paired = document is not None and "devices" in document
             artifact = self.staged_artifact = manifest_digest(config["model_files"])
             large = document is not None and document.get("alias") == "large-moe"
+            research = document is not None and document.get("alias") == RESEARCH_ALIAS
+            if research and entry != "mlx_lm.server":
+                raise ValueError("Research requires the qualified MLX-LM reasoning server")
             if large != pair_only or (probe_artifact is not None and not large):
                 raise ValueError("Large profiles require an explicitly configured paired worker")
             if large and {path.name for path in self.model.iterdir()} != config["model_files"].keys():
                 raise ValueError("Large-model directory contains an unreviewed file")
             environment = verify_environment(self.engine, config["environment_manifest"], entry,
-                                             config["executable_sha256"], paired=paired, large=large)
+                                             config["executable_sha256"], paired=paired, large=large, research=research)
             if purpose == "policy":
                 identity = {"artifact": artifact, "engine": environment, "prompt": prompt_digest("framed"),
                             "worker": digest_file(Path(__file__).with_name("policy_worker.py"))}
@@ -180,6 +187,7 @@ class NativeRuntime:
                         or document["engine"] != environment or document["template"] != template):
                     raise ValueError("Serving profile does not match the staged runtime")
                 self.temperature = document["settings"]["temperature"]
+                self.enable_thinking = research
                 self.limits = document["context"] - document["output"], document["output"]
             self.verified_deployment = deployment_stamp(self.engine, self.model)
         self.clock = clock
@@ -205,6 +213,8 @@ class NativeRuntime:
                 "PYTHONDONTWRITEBYTECODE": "1"}
 
     def check_prompt(self, messages, limit, deadline):
+        if self.enable_thinking:
+            return self.check_research_prompt(messages, limit, deadline)
         code = (
             "from transformers import AutoTokenizer\n"
             "import json,sys\n"
@@ -230,6 +240,33 @@ class NativeRuntime:
         if helper.returncode or len(helper.stdout) > 80 * 1024:
             raise Rejected("context_limit", 413)
         return json.loads(helper.stdout)
+
+    def check_research_prompt(self, messages, limit, deadline):
+        # Match the pinned MLX-LM server's tokenizer wrapper and thinking arguments.
+        # Evidence snippets cannot be silently removed to bring a run under budget.
+        code = """
+from pathlib import Path
+from mlx_lm.utils import load_config, load_tokenizer
+import json, sys
+path = Path(sys.argv[1])
+tokenizer = load_tokenizer(path, {"trust_remote_code": False},
+                           eos_token_ids=load_config(path).get("eos_token_id"))
+messages = json.load(sys.stdin)
+tokens = tokenizer.apply_chat_template(messages, tools=None, tokenize=True,
+                                       add_generation_prompt=True, enable_thinking=True)
+raise SystemExit(0 if 0 < len(tokens) <= int(sys.argv[2]) else 65)
+"""
+        remaining = deadline - self.clock()
+        if remaining <= 0:
+            raise Rejected("runtime_deadline", 504)
+        result = subprocess.run([str(self.engine), "-B", "-c", code, str(self.model), str(limit)],
+                                input=json.dumps(messages).encode("ascii"), stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, env=self.environment(), timeout=min(8, remaining))
+        if result.returncode == 65:
+            raise Rejected("context_limit", 413)
+        if result.returncode:
+            raise Rejected("runtime_failure", 503)
+        return messages
 
     def fit_project(self, options, limit, deadline):
         """Find the longest authorized excerpt prefix that fits this tokenizer."""
@@ -378,6 +415,7 @@ else:
             raise Rejected("runtime_deadline", 504)
         return generate_text(self.port, checked, input_limit=input_limit, output_limit=output_limit,
                              timeout=duration, temperature=self.temperature, reject_truncated=reject_truncated,
+                             enable_thinking=self.enable_thinking,
                              on_first_generated=on_first_generated, on_first_text=on_first_text,
                              local_model=str(self.model) if self.entry == "mlx_vlm.server" else None)
 

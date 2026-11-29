@@ -13,9 +13,9 @@ from backend.chat_dispatch import Dispatch
 from backend.conversations import ConversationStore
 from backend.enrollment import Ledger, Rejected
 from backend.heartbeat import Listener, worker_handler
-from backend.job_ledger import JobLedger
+from backend.job_ledger import JobLedger, encoded
 from backend.machine_tls import context, fingerprint
-from backend.model_catalog import Catalog, Profile
+from backend.model_catalog import Catalog, Profile, RESEARCH_ALIAS, RESEARCH_FLOOR
 from backend.scheduler import Scheduler
 from backend.worker import Reporter
 from enrollment_fixtures import Signer
@@ -75,7 +75,7 @@ class StudioChatTests(unittest.TestCase):
                                      TASKS[0].prompt, False)["job"]
 
     def observe(self, slot):
-        return dict(version=1, node=slot, sampled_at=self.now, memory_bytes=10000,
+        return dict(version=1, node=slot, sampled_at=self.now, memory_bytes=getattr(self, "memory_bytes", 10000),
                     logical_cpus=16, load_1m=0)
 
     def request(self, peer, namespace, action, data, *, session=None, version=1):
@@ -93,6 +93,141 @@ class StudioChatTests(unittest.TestCase):
     def capacity(self, sequence):
         return dict(sequence=sequence, sampled_at=self.now, available_bytes=1000,
                     resident_revision=None, pressure="normal")
+
+    def test_research_requires_exact_native_revision_and_ignores_ordinary_workers(self):
+        self.scheduler.cancel("owner", self.job)
+        studio_a, studio_b = self.clients
+        self.memory_bytes = RESEARCH_FLOOR * 2
+        for client in self.clients.values():
+            self.assertTrue(client.report(self.observe))
+        profile = Profile.parse(dict(alias=RESEARCH_ALIAS, host_class="m3-ultra-studio",
+                                     artifact="a"*64, engine="b"*64, template="c"*64,
+                                     policy="d"*64, evaluation="e"*64, license="Apache-2.0",
+                                     context=8192, output=2048,
+                                     settings={"temperature": 0.6, "enable_thinking": True}))
+        peak = 1000
+        with self.assertRaises(Rejected):
+            self.catalog.record(profile, dict(slot="fios-core", peak_bytes=peak, passed=True, synthetic=True))
+        for slot in self.clients:
+            self.catalog.record(profile, dict(slot=slot, peak_bytes=peak, passed=True, synthetic=True))
+        self.catalog.change(RESEARCH_ALIAS, None, profile.revision, synthetic=True)
+        receipt = self.jobs.submit_intent("owner", self.jobs.context(), "research-key",
+                                          encoded(dict(resource_class="inference", alias=RESEARCH_ALIAS,
+                                                       profile=profile.revision, tokens=2048,
+                                                       deadline=120, research_run="a"*32)), 120)
+
+        def call(slot, action, data, *, version):
+            return self.call(slot, "jobs", action, data, version=version)
+
+        capacity = {**self.capacity(1), "available_bytes": RESEARCH_FLOOR + peak}
+        call(studio_a, "capacity", {**capacity, "single_capable": True, "research_revision": "2"*64}, version=5)
+        self.assertEqual(call(studio_a, "poll", {}, version=5)["action"], "wait")
+        capacity["single_capable"] = False
+        for sequence, revision, available in (
+                (1, "1"*64, RESEARCH_FLOOR + peak),
+                (2, profile.revision, RESEARCH_FLOOR + peak - 1)):
+            call(studio_b, "capacity", {**capacity, "sequence": sequence, "available_bytes": available,
+                                       "research_revision": revision}, version=4)
+            self.assertEqual(call(studio_b, "poll", {}, version=4)["action"], "wait")
+
+        call(studio_b, "capacity", {**capacity, "sequence": 3, "research_revision": profile.revision}, version=4)
+        self.assertEqual(call(studio_b, "poll", {}, version=1)["action"], "wait")
+        offer = call(studio_b, "poll", {}, version=4)
+        self.assertEqual(offer["job"], receipt["id"])
+        self.assertTrue(offer["research_context"])
+        grant = {key: offer[key] for key in ("job", "generation", "grant", "epoch")}
+        with self.assertRaisesRegex(Rejected, "protocol_version"):
+            call(studio_b, "ready", grant, version=1)
+        call(studio_b, "ready", grant, version=4)
+        with self.assertRaisesRegex(Rejected, "unpublished"):
+            call(studio_b, "finish", {**grant, "result": "ok"}, version=4)
+
+        call(studio_b, "capacity", {**capacity, "sequence": 4, "available_bytes": RESEARCH_FLOOR - 1,
+                                   "research_revision": profile.revision}, version=4)
+        with self.assertRaisesRegex(Rejected, "stale_capacity"):
+            call(studio_b, "renew", grant, version=4)
+        self.elapsed += 16
+        with self.assertRaisesRegex(Rejected, "fenced"):
+            call(studio_b, "renew", grant, version=4)
+        self.assertEqual(call(studio_b, "poll", {}, version=4)["action"], "stop")
+
+    def test_research_private_grants_publish_only_the_final_report(self):
+        from threading import RLock
+        from types import SimpleNamespace
+        from backend.research_service import ResearchService
+
+        self.scheduler.cancel("owner", self.job)
+        self.memory_bytes = RESEARCH_FLOOR * 2
+        slot = "studio-b"
+        self.assertTrue(self.clients[slot].report(self.observe))
+        profile = Profile.parse(dict(alias=RESEARCH_ALIAS, host_class="m3-ultra-studio",
+                                     artifact="a"*64, engine="b"*64, template="c"*64,
+                                     policy="d"*64, evaluation="e"*64, license="Apache-2.0",
+                                     context=8192, output=2048,
+                                     settings={"temperature": 0.6, "enable_thinking": True}))
+        self.catalog.record(profile, dict(slot=slot, peak_bytes=1000, passed=True, synthetic=True))
+        self.catalog.change(RESEARCH_ALIAS, None, profile.revision, synthetic=True)
+        self.scheduler.dispatch.policy_revision = profile.document()["policy"]
+
+        def retrieve(query, *, before_send, cancelled):
+            with before_send():
+                self.assertEqual(query, "public release")
+            return [dict(title="Public release", url="https://fios-fixture.org/report",
+                         excerpt="The release took place in March.", published=None, retrieved="2026-11-28")]
+
+        search = SimpleNamespace(gate=RLock(), destination="fixture", recipients=("fixture",),
+                                 available=lambda *_: True, provider=SimpleNamespace(search=retrieve))
+        service = ResearchService(self.scheduler, search, SimpleNamespace(), lambda *_: "approval")
+        self.scheduler.research = service
+        self.addCleanup(service.close)
+        conversation = self.store.create("owner", "deep-research")
+
+        def call(action, **data):
+            return self.call(slot, "jobs", action, data, version=4)
+
+        def capacity(sequence):
+            call("capacity", **{**self.capacity(sequence), "available_bytes": RESEARCH_FLOOR + 1000,
+                                "research_revision": profile.revision, "single_capable": False})
+
+        capacity(1)
+        with self.store.transaction(write=False) as db:
+            revision = service.availability(db)["revision"]
+        request = {"id": conversation, "key": "ask"}
+        service.handle("owner", "research-start", {**request, "incarnation": self.jobs.context(),
+                       "revision": revision, "parent": None, "prompt": "When was the public release"})
+        for index, content in enumerate([
+            dict(action="search", items=["public release"], selected=[]),
+            dict(action="finish", items=[], selected=["S1"]),
+            dict(claims=[dict(kind="evidence", text="The release took place in March.", sources=["S1"])]),
+        ], 1):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                offer = call("poll")
+                if offer["action"] != "wait":
+                    break
+                time.sleep(0.025)
+            self.assertTrue(offer["research_context"], offer)
+            grant = {key: offer[key] for key in ("job", "generation", "grant", "epoch")}
+            call("ready", **grant)
+            self.call(slot, "inference", "prompt", {**grant, "cursor": 0})
+            raw = base64.b64encode(json.dumps(content).encode()).decode()
+            self.call(slot, "inference", "append", {**grant, "sequence": 0, "data": raw})
+            self.call(slot, "inference", "publish", {**grant, "frames": 1})
+            self.assertEqual(self.store.read("owner", conversation, profile.document()["policy"])["turns"], [])
+            call("finish", **grant, result="ok")
+            challenge = call("poll")["challenge"]
+            capacity(index + 1)
+            call("cleaned", challenge=challenge, sequence=index + 1, disposition="quiescent")
+
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            result = service.handle("owner", "research-status", request)
+            if result["state"] == "published":
+                break
+            time.sleep(0.025)
+        self.assertEqual(result["state"], "published", result)
+        answer, = self.store.read("owner", conversation, profile.document()["policy"])["turns"]
+        self.assertEqual(answer["answer"], "The release took place in March. [S1]")
 
     def test_paired_publication_waits_for_both_authenticated_receipts(self):
         self.scheduler.cancel("owner", self.job)
@@ -125,6 +260,11 @@ class StudioChatTests(unittest.TestCase):
                                     "paired-coding", TASKS[0].prompt, False)["job"]
 
             def jobs(slot, action, data):
+                # A Studio with both profiles still participates in paired coding.
+                if idx == 2 and slot == a:
+                    if action == "capacity":
+                        data = {**data, "research_revision": "1" * 64, "single_capable": True}
+                    return self.call(slot, "jobs", action, data, version=5)
                 return self.call(slot, "jobs", action, data, version=2)
 
             grants = {}

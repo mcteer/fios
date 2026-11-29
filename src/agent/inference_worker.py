@@ -13,13 +13,14 @@ from backend.enrollment import Rejected
 class InferenceWorker:
     """The transport supplies identity. The host runtime owns its process state."""
 
-    def __init__(self, control, transfer, describe_capacity, runtime, *, paired_runtime=None,
+    def __init__(self, control, transfer, describe_capacity, runtime, *, paired_runtime=None, research_runtime=None,
                  clock=time.monotonic, stopping=lambda: False):
         self.control = control
         self.transfer = transfer
         self.describe_capacity = describe_capacity
         self.runtime = runtime
         self.paired_runtime = paired_runtime
+        self.research_runtime = research_runtime
         self.clock = clock
         self.stopping = stopping
         self.resident = None
@@ -31,7 +32,8 @@ class InferenceWorker:
         return self.control("capacity", self.describe_capacity(self.resident))
 
     def reconcile(self, offer):
-        runtimes = [runtime for runtime in (self.runtime, self.paired_runtime) if runtime is not None]
+        runtimes = [runtime for runtime in (self.runtime, self.paired_runtime, self.research_runtime)
+                    if runtime is not None]
         for runtime in runtimes:
             runtime.stop()
         if any(not runtime.quiescent() for runtime in runtimes):
@@ -57,8 +59,10 @@ class InferenceWorker:
                 if not self.paired_runtime:
                     raise Rejected("profile_unavailable", 409)
                 self.paired_runtime.prepare(offer)
-            elif self.runtime is None:
-                raise Rejected("profile_unavailable", 409)
+            else:
+                runtime = self.execution_runtime(offer)
+                if offer.get("research_context") and runtime.revision != offer["profile"]:
+                    raise Rejected("profile_changed", 409)
             self.control("ready", grant)
             self.prepared = grant
             sent = self.clock()
@@ -85,7 +89,7 @@ class InferenceWorker:
                       and error.reason == "publication_withheld" else "failed")
             try:
                 details = {}
-                if isinstance(error, Rejected) and error.reason == "context_limit" and start.get("project_context"):
+                if isinstance(error, Rejected) and error.reason == "context_limit" and (start.get("project_context") or start.get("research_context")):
                     details["failure"] = error.reason
                 if isinstance(error, Rejected) and ("pair" in start or "trial" in start):
                     if error.reason == "transport_unavailable":
@@ -124,9 +128,10 @@ class InferenceWorker:
             if self.paired_runtime is None:
                 raise Rejected("profile_unavailable", 409)
             return self.paired_runtime
-        if self.runtime is None:
+        runtime = self.research_runtime if start.get("research_context") else self.runtime
+        if runtime is None:
             raise Rejected("profile_unavailable", 409)
-        return self.runtime
+        return runtime
 
     def execute(self, start, grant):
         runtime = self.execution_runtime(start)
@@ -264,9 +269,11 @@ class InferenceWorker:
         # The runtime validates the exact pinned template and caps. Its stop
         # operation interrupts generation even when the loopback read is blocked.
         # A capped search reply can terminate halfway through a claim or citation.
-        settings = {"reject_truncated": True, "preserve_context": True} if start.get("search_context") else {}
-        answer, usage = self.runtime.generate(start["profile"], messages, input_limit, output_limit, deadline,
-                                              **settings)
+        exact_context = start.get("search_context") or start.get("research_context")
+        settings = {"reject_truncated": True, "preserve_context": True} if exact_context else {}
+        runtime = self.execution_runtime(start)
+        answer, usage = runtime.generate(start["profile"], messages, input_limit, output_limit, deadline,
+                                         **settings)
         return answer, usage, {}
 
 
@@ -280,6 +287,7 @@ def run_host(args, observe):
 
     from backend.enroll import peer_uid
     from backend.native_chat import worker_call
+    from backend.model_catalog import RESEARCH_ALIAS
     from backend.worker import from_args
     from .macos_memory import headroom
     from .native_runtime import NativeRuntime
@@ -293,6 +301,16 @@ def run_host(args, observe):
         from .paired_runtime import PairedRuntime
 
         paired_runtime = PairedRuntime(args.pair_config, args.runtime_state, args.node)
+    research_config = getattr(args, "research_config", None)
+    research_runtime = (NativeRuntime(research_config, args.runtime_state, purpose="inference")
+                        if research_config else None)
+    if runtime and runtime.profile_document["alias"] == RESEARCH_ALIAS and research_runtime is None:
+        research_runtime, runtime = runtime, None
+    if runtime and runtime.profile_document["alias"] == RESEARCH_ALIAS:
+        raise ValueError("An ordinary runtime requires an ordinary profile")
+    if research_runtime and (args.node == "fios-core" or not args.remote
+                             or research_runtime.profile_document["alias"] != RESEARCH_ALIAS):
+        raise ValueError("Research requires a native Studio worker and research profile")
     if args.node == "fios-core":
         if args.inference_socket is None or args.remote:
             raise ValueError("Specify the Mini's private inference socket")
@@ -348,6 +366,9 @@ def run_host(args, observe):
                               pressure=pressure)
                 if reporter is None:
                     result["memory_bytes"] = sample["memory_bytes"]
+                if research_runtime:
+                    result["research_revision"] = research_runtime.revision
+                    result["single_capable"] = runtime is not None
                 if paired_runtime and paired_runtime.large_stage:
                     result["large_revision"] = paired_runtime.revision
                     result["single_capable"] = runtime is not None
@@ -356,6 +377,9 @@ def run_host(args, observe):
             version = 1
             if paired_runtime:
                 version = 3 if paired_runtime.large_stage else 2
+            # Versions 4–6 are the corresponding capabilities with a research runtime.
+            if research_runtime:
+                version += 3
 
             def control(operation, data):
                 return transport("jobs", operation, dict(data, version=version, node=args.node, session=session))
@@ -366,7 +390,7 @@ def run_host(args, observe):
                 return transport("inference", operation, {**data, **identity})
 
             worker = InferenceWorker(control, transfer, capacity, runtime, paired_runtime=paired_runtime,
-                                     stopping=stopping.is_set)
+                                     research_runtime=research_runtime, stopping=stopping.is_set)
             while not stopping.is_set():
                 worker.step()
                 if last_reason is not None:
@@ -387,3 +411,5 @@ def run_host(args, observe):
                 runtime.stop()
             if paired_runtime:
                 paired_runtime.stop()
+            if research_runtime:
+                research_runtime.stop()

@@ -25,12 +25,13 @@ FIELDS = {
 
 
 class SearchService:
-    def __init__(self, scheduler, provider, destination, recipients, qualified):
+    def __init__(self, scheduler, provider, destination, recipients, qualified, *, input_checker=None):
         self.scheduler = scheduler
         self.provider = provider
         self.destination = destination
         self.recipients = tuple(recipients)
         self.qualified = qualified
+        self.input_checker = input_checker
         self.store = SearchStore(scheduler.dispatch.conversations)
         self.store.recover()
         self.workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="fios-search")
@@ -136,8 +137,11 @@ class SearchService:
                 question = row["prompt"]
             # The local checker sees the question so it can assess an ambiguous
             # search term in context. Only the exact approved query goes out.
-            require_approved(lambda purpose, text: self.scheduler.dispatch.checker(purpose, text, policy),
-                             "input", encoded({"web_search_query": query, "question": question}))
+            check = self.input_checker
+            if check is None:
+                def check(purpose, text):
+                    return self.scheduler.dispatch.checker(purpose, text, policy)
+            require_approved(check, "input", encoded({"web_search_query": query, "question": question}))
             sources = self.provider.search(query, before_send=before_send, cancelled=cancelled)
             if not sources:
                 self.finish(receipt, "empty")
@@ -184,6 +188,10 @@ class SearchService:
             if action == "search-operator-disable" and data.keys() == {"action"}:
                 db.execute("DELETE FROM main.search_qualifications")
                 self.store.invalidate(db)
+                db.execute("DELETE FROM main.research_trial")
+                research = getattr(self.scheduler, "research", None)
+                if research is not None:
+                    research.invalidate(db)
                 for receipt in self.inflight:
                     self.cancel_transport(receipt)
                 rows = db.execute("""SELECT j.*, e.receipt FROM main.jobs j

@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import hmac
 import ipaddress
 import socket
+from select import select
 import ssl
 import threading
 import time
@@ -14,8 +15,30 @@ UPSTREAM = "api.mwmbl.org"
 MAX_RESPONSE = 65536
 
 
+def connected(client):
+    # The Mini uses a one-request socket. Readability here means EOF or
+    # unexpected input. Neither can authorize a pending upstream handoff.
+    try:
+        return client is not None and not select([client], [], [], 0)[0]
+    except (OSError, ValueError):
+        return False
+
+
 class PublicConnection(HTTPSConnection):
+    def __init__(self, host, *, timeout, client):
+        super().__init__(host, timeout=timeout)
+        self.client = client
+
+    def send(self, data):
+        if self.sock is None:
+            self.connect()
+        if not connected(self.client):
+            raise OSError("Search controller disconnected before upstream handoff")
+        super().send(data)
+
     def connect(self):
+        if not connected(self.client):
+            raise OSError("Search controller disconnected before upstream connect")
         addresses = socket.getaddrinfo(UPSTREAM, 443, type=socket.SOCK_STREAM)
         for family, kind, protocol, _, address in addresses:
             ip = ipaddress.ip_address(address[0])
@@ -103,6 +126,7 @@ class Control(Handler):
             return
         with STATE_LOCK:
             STATE["query"] = query
+            STATE["client"] = self.connection
             STATE["expires"] = time.monotonic() + 7
         try:
             form = urlencode(dict(q=query, engines="mwmbl", format="json", categories="general"))
@@ -110,7 +134,7 @@ class Control(Handler):
                          {"Content-Type": "application/x-www-form-urlencoded"})
         finally:
             with STATE_LOCK:
-                STATE["query"] = None
+                STATE.update(query=None, client=None)
         self.reply(200, body) if body is not None else self.reply(503)
 
 
@@ -126,20 +150,22 @@ class Upstream(Handler):
             return
         with STATE_LOCK:
             now = time.monotonic()
-            allowed = (STATE["query"] == query and now < STATE["expires"] and now - STATE["last"] >= 1)
+            client = STATE["client"]
+            allowed = (STATE["query"] == query and now < STATE["expires"] and now - STATE["last"] >= 1
+                       and connected(client))
             if allowed:
                 STATE.update(query=None, last=now)
         if not allowed:
             self.reply(403)
             return
-        body = relay(PublicConnection(UPSTREAM, timeout=4), "GET",
+        body = relay(PublicConnection(UPSTREAM, timeout=4, client=client), "GET",
                      "/api/v1/search/?" + urlencode({"s": query}),
                      headers={"Accept-Encoding": "identity"})
         self.reply(200, body) if body is not None else self.reply(503)
 
 
 STATE_LOCK = threading.Lock()
-STATE = {"query": None, "expires": 0, "last": float("-inf")}
+STATE = {"query": None, "client": None, "expires": 0, "last": float("-inf")}
 
 
 if __name__ == "__main__":

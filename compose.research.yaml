@@ -1,0 +1,32 @@
+services:
+  research-reader:
+    build:
+      context: ./ops/research
+    environment:
+      FIOS_READER_UID: "${FIOS_READER_UID:-501}"
+      FIOS_READER_GID: "${FIOS_READER_GID:-20}"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, SETPCAP, SETUID, SETGID]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 96m
+    pids_limit: 16
+    cpus: 1
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: "1"
+      net.ipv6.conf.default.disable_ipv6: "1"
+    networks: [research_outbound]
+    ports:
+      - "127.0.0.1:${FIOS_READER_PORT:-8751}:8751"
+    volumes:
+      - ${FIOS_READER_KEY_FILE:?set the path to the reader key}:/run/fios/research.key:ro
+    healthcheck:
+      test: ["CMD", "python", "-I", "-B", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8751/healthz', timeout=1).read()"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+    logging:
+      driver: none
+networks:
+  research_outbound:
+    enable_ipv6: false

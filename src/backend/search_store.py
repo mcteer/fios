@@ -112,19 +112,7 @@ class SearchStore:
                 raise Rejected("search_stale", 409)
             self.check_parent(db, conversation, row["parent"])
             now = self.chats.jobs.wall()
-            active = db.execute("SELECT owner FROM content.search_attempts WHERE state IN ('claimed','answering')").fetchall()
-            counts = db.execute("""
-                SELECT count(*), count(CASE WHEN owner=? THEN 1 END)
-                FROM main.search_debits WHERE dispatched>?
-            """, (owner, now - 3600)).fetchone()
-            if len(active) >= 2 or any(item["owner"] == owner for item in active) or counts[0] >= 30 or counts[1] >= 10:
-                raise Rejected("quota", 429)
-            month = datetime.fromtimestamp(now, timezone.utc).replace(day=1, hour=0, minute=0,
-                                                                       second=0, microsecond=0)
-            upstream = db.execute("SELECT count(*), max(dispatched) FROM main.search_debits "
-                                  "WHERE dispatched>=?", (month.timestamp(),)).fetchone()
-            if upstream[0] >= 1000 or (upstream[1] is not None and now - upstream[1] < 1):
-                raise Rejected("quota", 429)
+            self.debit(db, owner, receipt, now)
             if trial:
                 consumed = db.execute("""UPDATE main.search_trials SET state='claimed'
                                          WHERE receipt=? AND state='approved' AND expires>?
@@ -132,9 +120,30 @@ class SearchStore:
                                       (receipt, now, row["incarnation"], destination, profile)).rowcount
                 if consumed != 1:
                     raise Rejected("search_trial_unavailable", 409)
-            db.execute("INSERT INTO main.search_debits VALUES (?,?,?)", (receipt, owner, now))
             db.execute("UPDATE content.search_attempts SET state='claimed' WHERE id=?", (receipt,))
             return True
+
+    @staticmethod
+    def debit(db, owner, receipt, now, *, research=False):
+        """Share upstream limits across ordinary chat and research."""
+        active = db.execute("""SELECT owner FROM content.search_attempts
+                               WHERE state IN ('claimed','answering')""").fetchall()
+        if not research:
+            active += db.execute("""SELECT owner FROM content.research_runs
+                                    WHERE state='retrieving'""").fetchall()
+        counts = db.execute("""
+            SELECT count(*), count(CASE WHEN owner=? THEN 1 END)
+            FROM main.search_debits WHERE dispatched>?
+        """, (owner, now - 3600)).fetchone()
+        if len(active) >= 2 or any(item["owner"] == owner for item in active) or counts[0] >= 30 or counts[1] >= 10:
+            raise Rejected("quota", 429)
+        month = datetime.fromtimestamp(now, timezone.utc).replace(day=1, hour=0, minute=0,
+                                                                   second=0, microsecond=0)
+        upstream = db.execute("SELECT count(*), max(dispatched) FROM main.search_debits "
+                              "WHERE dispatched>=?", (month.timestamp(),)).fetchone()
+        if upstream[0] >= 1000 or (upstream[1] is not None and now - upstream[1] < 1):
+            raise Rejected("quota", 429)
+        db.execute("INSERT INTO main.search_debits VALUES (?,?,?)", (receipt, owner, now))
 
     def enqueue(self, receipt, sources, authorize):
         with self.chats.transaction() as db:
@@ -154,22 +163,34 @@ class SearchStore:
             self.settle(db, receipt, "answering", allowed=("claimed",))
 
     @staticmethod
-    def citations(db, job, answer):
+    def cited_answer(db, job, answer):
+        """Normalize citation punctuation and resolve references for an exact search job."""
         row = db.execute("""SELECT e.sources, a.state FROM content.search_evidence e
                             JOIN content.search_attempts a ON a.id=e.receipt WHERE e.job=?""",
                          (job,)).fetchone()
         if row is None:
-            return None
+            return answer, None
         if row["state"] != "answering":
             raise Rejected("fenced", 409)
         sources = {source["id"]: source for source in json.loads(row["sources"])}
+        # Normalize complete grouped citations before checking source membership.
+        group = r"S[0-9]+(?:[ \t]*[,+][ \t]*S[0-9]+)*"
+
+        def canonical(match):
+            references = match.group(1) or match.group(2)
+            return "[" + re.sub(r"[ \t]*[,+][ \t]*", ", ", references) + "]"
+
+        answer = re.sub(r"\((" + group + r")\)|\[(" + group + r")\]", canonical, answer)
+        for span in re.findall(r"\[[^\[\]\r\n]*\]|\([^()\r\n]*\)", answer):
+            if re.search(r"\bS[0-9]+\b", span) and not re.fullmatch(r"\[" + group + r"\]", span):
+                raise Rejected("citation_invalid", 403)
         groups = re.findall(r"\[(S[0-9]+(?:\s*,\s*S[0-9]+)*)\]", answer)
         references = list(dict.fromkeys(ref.strip() for group in groups for ref in group.split(",")))
         if ("https://" in answer.lower() or "http://" in answer.lower()
                 or any(ref not in sources for ref in references)
                 or not references and answer.strip() != "The search excerpts do not provide enough evidence."):
             raise Rejected("citation_invalid", 403)
-        return [sources[ref] for ref in references]
+        return answer, [sources[ref] for ref in references]
 
     def status(self, owner, conversation, receipt):
         with self.chats.transaction() as db:

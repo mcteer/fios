@@ -54,6 +54,48 @@ class CompletionTests(unittest.TestCase):
         self.assertEqual(read_completion(io.BytesIO(frames), input_limit=1024, output_limit=128)[0],
                          "Incomplete [S1]")
 
+    def test_thinking_stream_exposes_only_answer_and_counts_all_generated_tokens(self):
+        frames = (
+            b'data: {"choices":[{"delta":{"reasoning":"local reasoning"}}]}',
+            b'data: {"choices":[{"delta":{"content":"Answer"}}]}',
+            b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+            b'data: {"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":17}}',
+            b"data: [DONE]",
+        )
+        stream = io.BytesIO(b"\n\n".join(frames) + b"\n\n")
+        text, usage = read_completion(stream, input_limit=1024, output_limit=128, require_thinking=True)
+        self.assertEqual(text, "Answer")
+        self.assertEqual(usage["output"], {"kind": "measured", "value": 17})
+
+    def test_thinking_stream_without_usage_keeps_counts_unknown(self):
+        frames = (
+            b'data: {"choices":[{"delta":{"reasoning":"private"}}]}',
+            b'data: {"choices":[{"delta":{"content":"Answer"},"finish_reason":"stop"}]}',
+            b"data: [DONE]",
+        )
+        stream = io.BytesIO(b"\n\n".join(frames) + b"\n\n")
+        _, usage = read_completion(stream, input_limit=1024, output_limit=128, require_thinking=True)
+        self.assertEqual(usage, {"input": {"kind": "unknown"}, "output": {"kind": "unknown"}})
+
+    def test_thinking_stream_fences_ambiguous_channels_and_truncation(self):
+        cases = (
+            ([b'data: {"choices":[{"delta":{"content":"No hidden channel"},"finish_reason":"stop"}]}'],
+             "runtime_reasoning_channel"),
+            ([b'data: {"choices":[{"delta":{"reasoning":[]}}]}'], "runtime_reasoning_channel"),
+            ([b'data: {"choices":[{"delta":{"reasoning":"one","reasoning_content":"two"}}]}'],
+             "runtime_reasoning_channel"),
+            ([b'data: {"choices":[{"delta":{"reasoning":"hidden"}}]}',
+              b'data: {"choices":[{"delta":{"content":"visible"}}]}',
+              b'data: {"choices":[{"delta":{"reasoning":"ambiguous"},"finish_reason":"stop"}]}'],
+             "runtime_reasoning_channel"),
+            ([b'data: {"choices":[{"delta":{"reasoning":"unfinished"},"finish_reason":"length"}]}'],
+             "publication_withheld"),
+        )
+        for frames, error in cases:
+            with self.subTest(error=error, frames=frames), self.assertRaisesRegex(Rejected, error):
+                stream = io.BytesIO(b"\n\n".join([*frames, b"data: [DONE]"]) + b"\n\n")
+                read_completion(stream, input_limit=1024, output_limit=128, require_thinking=True)
+
     def test_missing_usage_is_unknown(self):
         _, usage = self.completion(
             b'data: {"choices":[{"delta":{"content":"Hi"},"finish_reason":"stop"}]}',
@@ -82,6 +124,8 @@ class LoopbackRuntimeTests(unittest.TestCase):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
+                if payload.get("chat_template_kwargs") == {"enable_thinking": True}:
+                    self.wfile.write(b'data: {"choices":[{"delta":{"reasoning":"local notes"}}]}\n\n')
                 self.wfile.write(
                     b'data: {"choices":[{"delta":{"content":"Hello"},"finish_reason":"stop"}]}\n\n'
                     b"data: [DONE]\n\n"
@@ -106,6 +150,10 @@ class LoopbackRuntimeTests(unittest.TestCase):
                                   [{"role": "user", "content": [{"type": "image_url"}]}],
                                   input_limit=1024, output_limit=32, timeout=2)
                 self.assertEqual(len(seen), 1)
+                text, _ = generate_text(server.server_port, [{"role": "user", "content": "Hi"}],
+                                        input_limit=1024, output_limit=32, timeout=2, enable_thinking=True)
+                self.assertEqual(text, "Hello")
+                self.assertEqual(seen[1][1], {**payload, "chat_template_kwargs": {"enable_thinking": True}})
             finally:
                 server.shutdown()
                 thread.join(timeout=2)

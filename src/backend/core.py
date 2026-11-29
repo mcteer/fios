@@ -105,7 +105,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(405, b"Read-only service\n")
 
     def chat_result(self, action, data):
-        slots = self.server.control_slots if action in {"stop", "delete"} else self.server.chat_slots
+        slots = self.server.control_slots if action in {"stop", "research-stop", "delete"} else self.server.chat_slots
         if not slots.acquire(blocking=False):
             return self.chat_reply(503, {"reason": "busy"})
         try:
@@ -281,7 +281,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.chat_reply(413, {"reason": "too_large"})
         action = "submit" if operations else self.path[len(prefix):]
         chat_actions = {"create", "delete", "stop", "submit",
-                        "search-preview", "search-confirm", "search-status", "search-cancel"}
+                        "search-preview", "search-confirm", "search-status", "search-cancel",
+                        "research-start", "research-status", "research-stop"}
         if action not in chat_actions and not re.fullmatch(r"project-[a-z-]{1,40}", action):
             return self.chat_reply(404, {"reason": "route"})
         try:

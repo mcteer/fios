@@ -20,6 +20,8 @@ from .project_generation import SCHEMA as GENERATION_SCHEMA
 
 from .search_store import SCHEMA as SEARCH_SCHEMA, SearchStore
 from .search_qualification import SCHEMA as SEARCH_QUALIFICATIONS
+from .research_qualification import SCHEMA as RESEARCH_QUALIFICATION
+from .research_store import ACTIVE_SQL, RESERVE_BYTES, SCHEMA as RESEARCH_SCHEMA, ResearchStore
 
 PROMPT_BYTES = 16 * 1024
 ANSWER_BYTES = 64 * 1024
@@ -82,14 +84,15 @@ class ConversationStore:
         with closing(self.jobs.connect()) as db:
             self.attach(db)
             version = db.execute("PRAGMA content.user_version").fetchone()[0]
-            if version not in (0, 1, 2, 3, 4):
+            if version not in (0, 1, 2, 3, 4, 5):
                 raise ValueError("Unsupported content schema")
             db.executescript(SCHEMA)
             if version < 3:
                 db.executescript("BEGIN IMMEDIATE;" + PROJECT_SCHEMA + HANDOUT_SCHEMA + GENERATION_SCHEMA
                                  + "PRAGMA content.user_version=3; COMMIT;")
 
-            db.executescript("BEGIN IMMEDIATE;" + SEARCH_SCHEMA + SEARCH_QUALIFICATIONS + "PRAGMA content.user_version=4; COMMIT;")
+            db.executescript("BEGIN IMMEDIATE;" + SEARCH_SCHEMA + SEARCH_QUALIFICATIONS
+                             + RESEARCH_SCHEMA + RESEARCH_QUALIFICATION + "PRAGMA content.user_version=5; COMMIT;")
 
     def attach(self, db):
         db.execute("ATTACH DATABASE ? AS content", (self.path.as_uri() + "?mode=rw",))
@@ -182,7 +185,12 @@ class ConversationStore:
         evidence = db.execute("""SELECT coalesce(sum(length(cast(e.sources AS blob))),0)
                                  FROM content.search_evidence e JOIN content.turns t ON t.job=e.job
                                  WHERE t.owner=?""", (owner,)).fetchone()[0]
-        return self.quota - titles - turns - answers - context - search - evidence - ProjectStore.used(db, owner)
+        research = db.execute(f"""SELECT count(*) FROM content.research_runs
+                                  WHERE owner=? AND state IN {ACTIVE_SQL}""", (owner,)).fetchone()[0]
+        reports = db.execute("""SELECT coalesce(sum(length(cast(e.sources AS blob))),0)
+                                 FROM content.research_sources e JOIN content.turns t ON t.job=e.job
+                                 WHERE t.owner=?""", (owner,)).fetchone()[0]
+        return self.quota - research * RESERVE_BYTES - reports - titles - turns - answers - context - search - evidence - ProjectStore.used(db, owner)
 
     def create(self, owner, request_key):
         valid_key(request_key)
@@ -295,6 +303,20 @@ class ConversationStore:
                 db.execute("UPDATE main.holds SET kind='cleanup',grant=NULL WHERE job=?", (job,))
                 self.jobs.transition(db, job, "stopping" if held else "cancelled",
                                      "conversation_deleted", outcome="cancelled" if held else None)
+        runs = db.execute(f"SELECT id FROM content.research_runs WHERE conversation=? AND state IN {ACTIVE_SQL}",
+                          (conversation,)).fetchall()
+        for (run,) in runs:
+            for child in db.execute("""SELECT j.id FROM main.jobs j JOIN content.research_steps s ON s.job=j.id
+                                       WHERE s.run=? AND j.state IN ('queued','preparing','running')""",
+                                    (run,)).fetchall():
+                held = db.execute("SELECT 1 FROM main.holds WHERE job=?", (child["id"],)).fetchone()
+                db.execute("UPDATE main.holds SET kind='cleanup',grant=NULL WHERE job=?", (child["id"],))
+                self.jobs.transition(db, child["id"], "stopping" if held else "cancelled",
+                                     "conversation_deleted", outcome="cancelled" if held else None)
+            ResearchStore.settle(db, run, "cancelled", "conversation_deleted")
+        db.execute("DELETE FROM content.research_runs WHERE conversation=?", (conversation,))
+        db.execute("DELETE FROM content.research_sources WHERE job IN "
+                   "(SELECT job FROM content.turns WHERE conversation=?)", (conversation,))
         db.execute("DELETE FROM content.search_evidence WHERE job IN "
                    "(SELECT job FROM content.turns WHERE conversation=?)", (conversation,))
         db.execute("DELETE FROM content.search_attempts WHERE conversation=?", (conversation,))
@@ -320,8 +342,12 @@ class ConversationStore:
         with lock or nullcontext(), self.transaction(write=False) as db:
             row = self.publishable(db, job, authorize)
             prompt = row["prompt"]
-            citations = SearchStore.citations(db, job, answer)
+            answer, citations = SearchStore.cited_answer(db, job, answer)
             needs_title = row["title"] == PLACEHOLDER or row["title_policy"] != policy
+        if citations is not None:
+            raw = answer.encode()
+            if len(raw) > ANSWER_BYTES:
+                raise Rejected("too_large", 413)
         # A full-answer decision avoids publishing a prefix while its meaning
         # still depends on text the runtime has yet to produce.
         request = prompt if transcript is None else transcript
@@ -345,7 +371,7 @@ class ConversationStore:
                     raise Rejected("conflict", 409)
                 return
             if citations is not None:
-                if citations != SearchStore.citations(db, job, answer):
+                if (answer, citations) != SearchStore.cited_answer(db, job, answer):
                     raise Rejected("fenced", 409)
                 db.execute("UPDATE content.search_evidence SET sources=? WHERE job=?",
                            (encoded(citations), job))
@@ -395,6 +421,9 @@ class ConversationStore:
                 if turn["answer"]:
                     evidence = db.execute("SELECT sources FROM content.search_evidence WHERE job=?",
                                           (turn["job"],)).fetchone()
+                    if evidence is None:
+                        evidence = db.execute("SELECT sources FROM content.research_sources WHERE job=?",
+                                              (turn["job"],)).fetchone()
                     if evidence is not None:
                         turn["sources"] = json.loads(evidence["sources"])
                 items.append(turn)

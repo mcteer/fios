@@ -1,5 +1,6 @@
 """Run authored retrieval fixtures through the real Mini worker and checker."""
 
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -10,12 +11,35 @@ import unittest
 
 from agent.inference_worker import InferenceWorker
 from agent.native_runtime import NativeRuntime
+from agent.text_policy import LoopbackPolicy
 from backend.enrollment import Rejected
+from backend.search_qualification import deployment_digest
 from test_chat_web import ChatWebTests
+
+
+def policy_endpoint(role):
+    revision = os.environ.get(f"FIOS_SEARCH_{role}_POLICY_REVISION")
+    port = os.environ.get(f"FIOS_SEARCH_{role}_POLICY_PORT")
+    if (port is None) != (revision is None):
+        raise ValueError("Supply both the checker port and revision")
+    checker = partial(LoopbackPolicy(int(port)), revision=revision) if port is not None else None
+    return revision, checker
+
+
+def search_policy(scheduler):
+    revision, checker = policy_endpoint("INPUT")
+    fitted_revision, fitted = policy_endpoint("FITTED")
+    scheduler.dispatch.search_input_checker = fitted
+    return deployment_digest(revision, fitted_revision), checker
 
 
 class NativeSearchTrial(ChatWebTests):
     search_fixture = True
+
+    def configure_search(self, scheduler, resources):
+        service = super().configure_search(scheduler, resources)
+        service.destination, service.input_checker = search_policy(scheduler)
+        return service
 
     def test_heldout(self):
         config = Path(os.environ["FIOS_CHAT_NATIVE_TRIAL_CONFIG"])
@@ -137,7 +161,7 @@ class NativeProviderCanary(NativeSearchTrial):
     def configure_search(self, scheduler, resources):
         from backend.enroll import admin_handler
         from backend.heartbeat import Listener
-        from backend.search_qualification import SearchQualification, deployment_digest
+        from backend.search_qualification import SearchQualification
         from backend.search_service import SearchService
         from backend.web_search import SearxProvider
 
@@ -145,7 +169,7 @@ class NativeProviderCanary(NativeSearchTrial):
         key_path = Path(os.environ["FIOS_SEARCH_CANARY_KEY_FILE"])
         key = key_path.read_bytes()
         self.assertEqual(len(key), 32)
-        configuration = deployment_digest()
+        configuration, input_checker = search_policy(scheduler)
         store = scheduler.dispatch.conversations
         self.provider_results = []
 
@@ -157,7 +181,7 @@ class NativeProviderCanary(NativeSearchTrial):
 
         provider = WitnessedProvider(int(os.environ["FIOS_SEARCH_CANARY_PORT"]), "mwmbl", secret=key.hex())
         service = SearchService(scheduler, provider, configuration, ["SearXNG on fios-core", "api.mwmbl.org"],
-                                SearchQualification(store, configuration))
+                                SearchQualification(store, configuration), input_checker=input_checker)
         scheduler.search = service
         resources.callback(service.close)
         admin = Listener(str(self.operator_socket), admin_handler(
@@ -194,6 +218,32 @@ class NativeProviderCanary(NativeSearchTrial):
             self.assertEqual(db.execute("SELECT state FROM search_trials WHERE receipt=?",
                                         (outcome["id"],)).fetchone()[0], "passed")
             self.assertEqual(db.execute("SELECT count(*) FROM search_qualifications").fetchone()[0], 0)
+        report = json.loads(Path(os.environ["FIOS_SEARCH_CANARY_REPORT"]).read_text())
+        report["trial"] = outcome["id"]
+        service = self.scheduler.search
+        # The browser fixture registers the real native runtime in the disposable
+        # catalog's synthetic namespace. Use that namespace for this rehearsal.
+        from unittest.mock import patch
+        from backend.enroll import command
+
+        qualified = self.catalog.qualified
+        with patch.object(self.catalog, "qualified", lambda db, revision, _: qualified(db, revision, True)):
+            result = command(self.operator_socket, {"action": "search-operator-enable", "report": report})
+        self.assertTrue(result["ok"], result)
+        with self.scheduler.jobs.transaction(write=False) as db:
+            self.assertTrue(service.available(db, "general-chat"))
+        self.assertTrue(command(self.operator_socket, {"action": "search-operator-disable"})["ok"])
+        with self.scheduler.jobs.transaction(write=False) as db:
+            self.assertFalse(service.available(db, "general-chat"))
+            searches = db.execute("SELECT count(*) FROM search_debits").fetchone()[0]
+            self.assertEqual(searches, 1)
+        if path := os.environ.get("FIOS_SEARCH_CANARY_RESULT"):
+            result = dict(configuration=report["configuration"], profile=report["profile"],
+                          state=record["state"], searches=searches, citations=len(record["sources"]),
+                          promotion=True, withdrawal=True)
+            with Path(path).open("x") as file:
+                json.dump(result, file, indent=2)
+        print("Isolated search promotion and withdrawal passed.", flush=True)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ import json
 
 from .enrollment import Rejected
 from .job_ledger import encoded, integer
+from agent.search_prompt import search_instructions
 from agent.text_policy import require_approved
 
 from .conversations import ANSWER_BYTES
@@ -23,11 +24,13 @@ OPERATIONS = {
 
 
 class Dispatch:
-    def __init__(self, scheduler, conversations, checker, *, policy_revision=None, long_context=False):
+    def __init__(self, scheduler, conversations, checker, *, policy_revision=None, long_context=False,
+                 search_input_checker=None):
         self.scheduler = scheduler
         self.conversations = conversations
         self.checker = checker
         self.policy_revision = policy_revision
+        self.search_input_checker = search_input_checker
         self.policy_deadline = 63 if long_context else 12
 
     def handle(self, operation, slot, session, data, *, authorize_peer):
@@ -40,15 +43,22 @@ class Dispatch:
             profile = self.scheduler.authorize_payload(db, slot, session, data)
             from .project_generation import current
             current(db, data["job"])
+            if profile["alias"] == "deep-research":
+                service = getattr(self.scheduler, "research", None)
+                if service is None:
+                    raise Rejected("fenced", 409)
+                service.authorize_step(db, data["job"])
             return profile
 
         if operation == "publish":
             with lock, self.conversations.transaction(write=False) as db:
                 profile = authorize(db)
-                snapshot = self.snapshot(db, data["job"])
+                research = profile["alias"] == "deep-research"
+                snapshot = (self.research_payload(db, data["job"]) if research
+                            else self.snapshot(db, data["job"]))
                 if snapshot is None:
                     raise Rejected("unreviewed_prompt", 409)
-                frames = self.frames(db, data["job"])
+                frames = self.frames(db, data["job"], research=research)
                 count = integer(data["frames"], 1, ANSWER_BYTES)
                 if count != len(frames):
                     raise Rejected("frame_gap", 409)
@@ -56,6 +66,17 @@ class Dispatch:
                     answer = b"".join(frame[1] for frame in frames).decode()
                 except UnicodeError:
                     raise Rejected("invalid") from None
+
+            if research:
+                with lock, self.conversations.transaction() as db:
+                    authorize(db)
+                    existing = db.execute("SELECT result FROM content.research_steps WHERE job=?",
+                                          (data["job"],)).fetchone()[0]
+                    if existing is not None and existing != answer:
+                        raise Rejected("conflict", 409)
+                    db.execute("UPDATE content.research_steps SET result=? WHERE job=?",
+                               (answer, data["job"]))
+                return {"accepted": True}
 
             def authorize_final(db, row):
                 authorize(db, row)
@@ -75,6 +96,8 @@ class Dispatch:
         if operation == "prompt":
             with lock, self.conversations.transaction(write=False) as db:
                 profile = authorize(db)
+                if profile["alias"] == "deep-research":
+                    return self.page(self.research_payload(db, data["job"]), profile, data["cursor"])
                 text = self.snapshot(db, data["job"])
                 if text is not None:
                     return self.page(text, profile, data["cursor"])
@@ -93,8 +116,8 @@ class Dispatch:
                            (data["job"], text))
                 return self.page(self.snapshot(db, data["job"]), profile, 0)
         with lock, self.conversations.transaction() as db:
-            authorize(db)
-            return self.append(db, data)
+            profile = authorize(db)
+            return self.append(db, data, research=profile["alias"] == "deep-research")
 
     def fit_project(self, operation, data, authorize, lock):
         from .project_generation import current
@@ -121,6 +144,8 @@ class Dispatch:
             content = json.loads(messages[-1]["content"])
             content["sources"] = content["sources"][:count]
             messages[-1]["content"] = encoded(content)
+            if is_search:
+                messages[0]["content"] = search_instructions(count)
             text = encoded(messages)
             original = self.snapshot(db, job)
             if original is not None:
@@ -132,8 +157,19 @@ class Dispatch:
                 context["sources"] = sources[:count]
                 context["approvals"] = {entry: context["approvals"][entry] for entry, _ in sources[:count]
                                         if entry in context["approvals"]}
-        require_approved(lambda purpose, content: self.checker(purpose, content, profile["policy"]),
-                         "input", text)
+        check = self.search_input_checker if is_search else None
+        if check is not None:
+            # SearchService checked the immutable question before retrieval.
+            # Inspect every new fitted record before sending it to the model.
+            policy_input = encoded({"untrusted_public_search_snippets": content["sources"]})
+        else:
+            policy_input = (encoded({"user_question": content["question"],
+                                     "untrusted_public_search_snippets": content["sources"]})
+                            if is_search else text)
+
+            def check(purpose, content):
+                return self.checker(purpose, content, profile["policy"])
+        require_approved(check, "input", policy_input)
         with lock, self.conversations.transaction() as db:
             authorize(db)
             prior = self.snapshot(db, job)
@@ -155,8 +191,19 @@ class Dispatch:
         return row["payload"] if row else None
 
     @staticmethod
-    def frames(db, job):
-        return db.execute("SELECT seq,data FROM content.draft_frames WHERE job=? ORDER BY seq",
+    def research_payload(db, job):
+        row = db.execute("SELECT payload FROM content.research_steps WHERE job=?", (job,)).fetchone()
+        return row[0] if row else None
+
+    @staticmethod
+    def research_result_ready(db, job, policy):
+        return db.execute("""SELECT 1 FROM content.research_steps
+                             WHERE job=? AND policy=? AND result IS NOT NULL""", (job, policy)).fetchone() is not None
+
+    @staticmethod
+    def frames(db, job, *, research=False):
+        table = "research_frames" if research else "draft_frames"
+        return db.execute(f"SELECT seq,data FROM content.{table} WHERE job=? ORDER BY seq",
                           (job,)).fetchall()
 
     @staticmethod
@@ -176,9 +223,8 @@ class Dispatch:
             return encoded(project["messages"])
         sources = Dispatch.search_sources(db, job)
         if sources is not None:
-            from agent.search_prompt import SEARCH_INSTRUCTIONS
             return encoded([
-                {"role": "system", "content": SEARCH_INSTRUCTIONS},
+                {"role": "system", "content": search_instructions(len(sources))},
                 {"role": "user", "content": encoded({"question": row["prompt"],
                  "sources": [{k: v for k, v in source.items() if k != "url"} for source in sources]})},
             ])
@@ -215,7 +261,7 @@ class Dispatch:
                     input_limit=profile["context"] - profile["output"], output_limit=profile["output"])
 
     @classmethod
-    def append(cls, db, data):
+    def append(cls, db, data, *, research=False):
         sequence = integer(data["sequence"], 0, ANSWER_BYTES - 1)
         if not isinstance(data["data"], str) or len(data["data"]) > 4 * ((PAGE + 2) // 3):
             raise Rejected("invalid")
@@ -225,7 +271,7 @@ class Dispatch:
             raise Rejected("invalid") from None
         if not 1 <= len(raw) <= PAGE:
             raise Rejected("invalid")
-        frames = cls.frames(db, data["job"])
+        frames = cls.frames(db, data["job"], research=research)
         if sequence < len(frames):
             if frames[sequence][1] != raw:
                 raise Rejected("conflict", 409)
@@ -233,6 +279,7 @@ class Dispatch:
               or sequence * PAGE + len(raw) > ANSWER_BYTES):
             raise Rejected("frame_gap", 409)
         else:
-            db.execute("INSERT INTO content.draft_frames VALUES (?,?,?)",
+            table = "research_frames" if research else "draft_frames"
+            db.execute(f"INSERT INTO content.{table} VALUES (?,?,?)",
                        (data["job"], sequence, raw))
         return {"accepted": True}

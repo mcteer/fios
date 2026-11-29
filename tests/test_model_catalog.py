@@ -62,6 +62,20 @@ class ProfileTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(Rejected):
                 Profile.parse({**self.manifest(), **change})
 
+    def test_research_profile_is_studio_only_and_pins_thinking_and_caps(self):
+        from backend.model_catalog import Profile
+
+        manifest = {**self.manifest(), "alias": "deep-research", "host_class": "m3-ultra-studio",
+                    "context": 8192, "output": 2048,
+                    "settings": {"temperature": 0.6, "enable_thinking": True}}
+        self.assertEqual(Profile.parse(manifest).document(), manifest)
+        for overrides in ({"host_class": "m4-pro-mini"}, {"context": 8193}, {"output": 2049},
+                          {"settings": {"temperature": 0.6}}, {"settings": {"temperature": 0.6,
+                                                                          "enable_thinking": False}}):
+            with self.subTest(overrides=overrides), self.assertRaises(Rejected):
+                Profile.parse({**manifest, **overrides})
+
+
 
 class RealEvidenceTests(unittest.TestCase):
     def test_real_pass_requires_report_and_a_later_failure_closes_admission(self):

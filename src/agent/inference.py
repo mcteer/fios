@@ -37,7 +37,8 @@ def monitor_trial(budget, *, deadline, sample, quiescent, wait, stop, reap, cloc
 
 
 def read_completion(stream, *, input_limit, output_limit, deadline=None, clock=time.monotonic,
-                    on_first_text=None, on_first_generated=None, measure_only=False, reject_truncated=False):
+                    on_first_text=None, on_first_generated=None, measure_only=False, reject_truncated=False,
+                    require_thinking=False):
     """Read bounded single-choice SSE into a private full-answer buffer.
 
     The transport must also enforce a socket read deadline. Return only after
@@ -51,6 +52,7 @@ def read_completion(stream, *, input_limit, output_limit, deadline=None, clock=t
     counts = {}
     finished = False
     first_generated = False
+    saw_reasoning = False
     while total < stream_limit:
         if deadline is not None and clock() >= deadline:
             raise Rejected("runtime_deadline", 504)
@@ -65,10 +67,12 @@ def read_completion(stream, *, input_limit, output_limit, deadline=None, clock=t
             break
         payload = line[5:].lstrip(b" ")
         if payload == b"[DONE]":
-            if reject_truncated and finished == "length":
+            if (reject_truncated or require_thinking) and finished == "length" and not measure_only:
                 raise Rejected("publication_withheld", 403)
             # Qualification can measure a full decode budget without treating
             # a reasoning-only run as a publishable answer.
+            if require_thinking and not saw_reasoning:
+                raise Rejected("runtime_reasoning_channel", 502)
             if finished and (answer or (measure_only and first_generated)):
                 text = answer.decode()
                 if re.search(r"</?(?:think|reasoning)>", text, re.IGNORECASE):
@@ -104,7 +108,16 @@ def read_completion(stream, *, input_limit, output_limit, deadline=None, clock=t
                     or delta.get("tool_call_id") is not None or delta.get("name") is not None):
                 break
             text = delta.get("content")
-            channels = (text, delta.get("reasoning"), delta.get("reasoning_content"))
+            reasoning = (delta.get("reasoning"), delta.get("reasoning_content"))
+            if require_thinking:
+                # Keep hidden reasoning in its own channel and accept one transition to visible text.
+                if (any(part is not None and not isinstance(part, str) for part in reasoning)
+                        or sum(bool(part) for part in reasoning) > 1
+                        or (answer and any(reasoning))
+                        or (text and not (saw_reasoning or any(reasoning)))):
+                    raise Rejected("runtime_reasoning_channel", 502)
+                saw_reasoning = saw_reasoning or any(reasoning)
+            channels = (text, *reasoning)
             if not first_generated and any(isinstance(item, str) and item for item in channels):
                 first_generated = True
                 if on_first_generated is not None:
@@ -122,6 +135,8 @@ def read_completion(stream, *, input_limit, output_limit, deadline=None, clock=t
                 if reason not in ("stop", "length"):
                     break
                 finished = reason
+        except Rejected:
+            raise
         except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
             break
     raise Rejected("runtime_stream_invalid", 502)
@@ -146,7 +161,8 @@ def generate_text(port, messages, *, measure_only=False, **settings):
 
 
 def _mlx_completion(port, messages, *, input_limit, output_limit, timeout, on_first_text=None,
-                  temperature=0, local_model=None, on_first_generated=None, measure_only=False, reject_truncated=False):
+                  temperature=0, local_model=None, on_first_generated=None, measure_only=False, reject_truncated=False,
+                  enable_thinking=False):
     """Call only the worker's preconfigured loopback endpoint.
 
     The caller must tokenize the pinned template and hold a current grant before
@@ -161,6 +177,8 @@ def _mlx_completion(port, messages, *, input_limit, output_limit, timeout, on_fi
         raise Rejected("invalid")
     request = dict(messages=messages, max_tokens=output_limit, stream=True, temperature=temperature,
                    stream_options={"include_usage": True})
+    if enable_thinking:
+        request["chat_template_kwargs"] = {"enable_thinking": True}
     if local_model is not None:
         # MLX-VLM requires its model field. The worker supplies only the
         # independently verified local directory from native configuration.
@@ -195,7 +213,8 @@ def _mlx_completion(port, messages, *, input_limit, output_limit, timeout, on_fi
                 raise Rejected("runtime_unavailable", 502)
             return read_completion(response, input_limit=input_limit, output_limit=output_limit,
                                    deadline=deadline, on_first_text=on_first_text, reject_truncated=reject_truncated,
-                                   on_first_generated=on_first_generated, measure_only=measure_only)
+                                   on_first_generated=on_first_generated, measure_only=measure_only,
+                                   require_thinking=enable_thinking)
     except (OSError, HTTPException):
         raise Rejected("runtime_unavailable", 502) from None
     finally:

@@ -4,13 +4,13 @@ from hashlib import sha256
 from pathlib import Path
 import re
 
-from agent.search_prompt import SEARCH_INSTRUCTIONS
+from agent.search_prompt import search_instructions
 
 from .enrollment import Rejected
 from .job_ledger import encoded, identifier
 
 SUITE = "fios-web-search-v1"
-WORKFLOW = sha256(SEARCH_INSTRUCTIONS.encode()).hexdigest()
+WORKFLOW = sha256(search_instructions(2).encode()).hexdigest()
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS main.search_qualifications (
     profile TEXT PRIMARY KEY, incarnation TEXT NOT NULL, configuration TEXT NOT NULL,
@@ -63,7 +63,7 @@ def passing(report):
             and sum(cases[:10]) >= 9 and all(cases[10:]))
 
 
-def deployment_digest():
+def deployment_digest(input_policy_revision=None, fitted_policy_revision=None):
     root = Path(__file__).resolve().parents[2]
     paths = ("compose.search.yaml", "ops/search/settings.yml", "ops/search/gateway.py",
              "src/backend/search_store.py", "src/backend/search_service.py", "src/backend/web_search.py",
@@ -75,4 +75,10 @@ def deployment_digest():
     for name in paths:
         digest.update(name.encode() + b"\0")
         digest.update(sha256((root / name).read_bytes()).digest())
+    for name, revision in ((b"search-input-policy", input_policy_revision),
+                           (b"search-fitted-policy", fitted_policy_revision)):
+        if revision is not None:
+            if not isinstance(revision, str) or not DIGEST.fullmatch(revision):
+                raise ValueError("Expected a pinned search policy revision")
+            digest.update(name + b"\0" + bytes.fromhex(revision))
     return digest.hexdigest()

@@ -38,6 +38,23 @@ TRIAL_PROFILE = json.loads(os.environ["FIOS_CHAT_TRIAL_PROFILE"]) if os.environ.
 
 
 class StreamDeadlineTests(unittest.TestCase):
+    def test_research_stop_uses_reserved_control_slots(self):
+        from threading import BoundedSemaphore
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from backend import core
+
+        handler = object.__new__(core.Handler)
+        busy = BoundedSemaphore(1)
+        self.assertTrue(busy.acquire(blocking=False))
+        bridge = Mock()
+        bridge.call.return_value = {"state": "cancelled"}
+        handler.server = SimpleNamespace(control_slots=BoundedSemaphore(1), chat_slots=busy, chat=bridge)
+        handler.chat_reply = Mock()
+        handler.chat_result("research-stop", {"id": "fixture", "key": "fixture-key"})
+        handler.chat_reply.assert_called_once_with(200, {"state": "cancelled"})
+
     def test_live_turn_can_publish_after_the_former_stream_limit(self):
         from io import BytesIO
         from threading import Lock
