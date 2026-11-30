@@ -231,6 +231,128 @@ class ChatWebTests(unittest.TestCase):
         subprocess.run([os.environ["FIOS_PROJECT_TEST_WEBKIT"],
                         f"http://127.0.0.1:{self.web_port}/projects", project], check=True, timeout=25)
 
+    @unittest.skipUnless(os.environ.get("FIOS_CODE_TEST_WEBKIT"), "macOS Code WebKit acceptance only")
+    def test_code_actions_in_webkit(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from backend.code_qualification import decision
+        from backend.code_service import CodeService
+        from backend.job_protocol import OWNER
+
+        profile = Profile.parse({**DEFAULT_TRIAL_PROFILE, "alias": "coding",
+                                 "host_class": "m3-ultra-studio", "policy": TRIAL_POLICY_REVISION})
+        self.catalog.record(profile, dict(slot="studio-a", peak_bytes=1000, passed=True, synthetic=True))
+        self.catalog.change("coding", None, profile.revision, synthetic=True)
+        self.scheduler.code = code = CodeService(self.scheduler, {
+            "slot": "studio-a", "artifact": "f" * 64, "minimum_bytes": 512 * 1024**2,
+            "review": {"model": profile.revision, "scanner": "sha256:" + "b" * 64},
+        })
+        with code.store.transaction() as db:
+            review_key = (code.jobs.incarnation(db), "review", "python", code.review_profiles["python"])
+            passed = decision(db, *review_key, "pass", None, "a" * 64)
+            decision(db, *review_key, "promote", passed)
+            test_key = (code.jobs.incarnation(db), "test", "python", code.profile)
+
+        def publish_fixture(project):
+            # Worker/report validation runs separately in the mTLS tests.
+            # Insert a checked result here to exercise its real browser path.
+            deadline = time.monotonic() + 18
+            while time.monotonic() < deadline:
+                with code.store.transaction() as db:
+                    row = db.execute("SELECT job FROM content.project_code_runs WHERE project=? AND action='review'",
+                                     (project,)).fetchone()
+                    if row:
+                        job = row["job"]
+                        self.assertIsNone(db.execute("""SELECT job FROM content.project_code_runs
+                                                        WHERE project=? AND action='test'""", (project,)).fetchone())
+                        code.jobs.transition(db, job, "preparing", "fixture")
+                        code.jobs.transition(db, job, "running", "fixture")
+                        code.admission.claim(db, job)
+                        code.admission.settle(db, job, "complete", {"findings": [{
+                            "severity": "medium", "class": "input-validation", "first": 1, "last": 1,
+                            "origin": "model", "risk": "<strong>Fixture observation</strong>",
+                            "correction": "Check input", "regression": "Exercise bounds",
+                        }]})
+                        code.jobs.transition(db, job, "succeeded", "fixture")
+                        return job
+                time.sleep(0.1)
+            self.fail("Browser did not start a review")
+
+        def run_case(project, promotion, withdrawn):
+            report = publish_fixture(project)
+            with self.assertRaisesRegex(BridgeError, "unknown_entry"):
+                self.bridge.call("project-handout-candidate", {"project": project, "entry": report})
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                with code.store.transaction() as db:
+                    if db.execute("""
+                        SELECT 1 FROM content.project_code_runs r JOIN main.jobs j ON j.id=r.job
+                        WHERE r.project=? AND r.action='test' AND j.state='cancelled'
+                    """, (project,)).fetchone():
+                        sequence = decision(db, *test_key, "withdraw", promotion)
+                        break
+                time.sleep(0.1)
+            else:
+                self.fail("Browser did not cancel its test")
+            withdrawn.set()
+            return sequence
+
+        from threading import Event
+        from unittest.mock import patch
+
+        handle = code.handle
+        prior = None
+        for width in ("390", "1100"):
+            with code.store.transaction() as db:
+                passed = decision(db, *test_key, "pass", prior, "a" * 64)
+                promotion = decision(db, *test_key, "promote", passed)
+            project = code.projects.handle(OWNER, "create", {
+                "title": "Code fixture", "kind": "coding", "key": "code-" + width,
+            }, None)["id"]
+            body = "value = 2"
+            if width == "1100":
+                chat = code.store.create(OWNER, "code-source-chat")
+                turn = code.store.submit(OWNER, chat, code.jobs.context(), "code-source-turn", None,
+                                         "general-chat", "Show a source excerpt.", False)["job"]
+                with code.store.transaction() as db:
+                    db.execute("UPDATE main.jobs SET state='succeeded' WHERE id=?", (turn,))
+                    db.execute("INSERT INTO content.segments VALUES (?,1,?,?,?)",
+                               (turn, body, "fixture-digest", TRIAL_POLICY_REVISION))
+                # Import reads only reconciled, completed turns.
+                with code.store.transaction():
+                    pass
+                selection = dict(project=project, conversation=chat, selection=[{"job": turn, "side": "assistant"}])
+                preview = code.projects.handle(OWNER, "copy-preview", selection, TRIAL_POLICY_REVISION)
+                imported = code.projects.handle(OWNER, "copy-chat", {
+                    **selection, "key": "copy-source", "preview": preview["preview"],
+                }, TRIAL_POLICY_REVISION)["entries"][0]
+                body = code.projects.handle(OWNER, "read", {"project": project, "entry": imported}, None)["body"]
+            for name, body in (("Source module", body), ("Test module", "assert value == 2")):
+                code.projects.handle(OWNER, "save", {
+                    "project": project, "key": name.replace(" ", "-"), "entry": None, "parent": None,
+                    "kind": "source", "session": None, "title": name, "body": body,
+                }, None)
+            withdrawn = Event()
+
+            def handle_fixture(owner, action, data):
+                reply = handle(owner, action, data)
+                if action == "code-stop":
+                    # The browser reopens its source after cancellation. Let the
+                    # fixture commit the withdrawal before the browser can refresh.
+                    self.assertTrue(withdrawn.wait(10), "Fixture did not withdraw offline tests")
+                return reply
+
+            with patch.object(code, "handle", handle_fixture), ThreadPoolExecutor(max_workers=1) as worker:
+                result = worker.submit(run_case, project, promotion, withdrawn)
+                try:
+                    subprocess.run([os.environ["FIOS_CODE_TEST_WEBKIT"],
+                                    f"http://127.0.0.1:{self.web_port}/projects#{project}", width],
+                                   check=True, timeout=26)
+                finally:
+                    prior = result.result()
+            with code.store.transaction(write=False) as db:
+                self.assertIsNone(db.execute("SELECT job FROM content.project_code_runs WHERE project=?",
+                                             (project,)).fetchone())
+
     def test_search_preview_confirmation_and_stop(self):
         status, _, html = self.request("GET", "/chat")
         self.assertEqual(status, 200)

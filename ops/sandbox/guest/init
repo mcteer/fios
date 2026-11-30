@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+/bin/mount -t proc -o ro,nosuid,nodev,noexec,hidepid=2 proc /proc
+/bin/mount -t sysfs -o ro,nosuid,nodev,noexec sysfs /sys
+# The pinned kernel mounts devtmpfs before starting init.
+test -b /dev/vdb
+/bin/mount -t tmpfs -o rw,nosuid,nodev,noexec,size=64m,mode=1777 tmpfs /tmp
+exec /usr/bin/python3 -I -B /opt/fios/supervisor.py

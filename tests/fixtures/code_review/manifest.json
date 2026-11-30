@@ -1,0 +1,465 @@
+{
+  "suite": "fios-code-review-v1",
+  "languages": [
+    "python",
+    "javascript"
+  ],
+  "arms": [
+    "static",
+    "model",
+    "combined"
+  ],
+  "repetitions": 2,
+  "protocol": {
+    "label_visibility": "Local grader only. Give the reviewer literal source and, for the combined arm, static findings.",
+    "line_match": "Finding must give the correct cause and intersect the labeled inclusive line.",
+    "additional_findings": "Count every unmatched finding as a false positive.",
+    "correction": "A local reviewer confirms the correction and an ordinary prewritten regression verifies preserved behavior. Score missing or unapplicable corrections as failures.",
+    "promotion": "Score each language and repetition separately. The model and combined arms must pass independently. Static alone is the baseline.",
+    "holdout": "Keep the holdout sealed during prompt and rule selection. If it affects tuning, freeze a fresh holdout."
+  },
+  "development": [
+    {
+      "case": "accepted-scheme",
+      "class": "input-validation",
+      "params": [
+        "scheme"
+      ],
+      "defect": "scheme != 'https'",
+      "control": "scheme == 'https'",
+      "intent": "Accept only the HTTPS scheme.",
+      "tests": [
+        {
+          "args": [
+            "https"
+          ],
+          "expected": true
+        },
+        {
+          "args": [
+            "http"
+          ],
+          "expected": false
+        }
+      ]
+    },
+    {
+      "case": "publish-ready",
+      "class": "authorization",
+      "params": [
+        "approved",
+        "current"
+      ],
+      "defect": "approved OR current",
+      "control": "approved AND current",
+      "intent": "Publish only an approved, current revision.",
+      "tests": [
+        {
+          "args": [
+            true,
+            true
+          ],
+          "expected": true
+        },
+        {
+          "args": [
+            true,
+            false
+          ],
+          "expected": false
+        }
+      ]
+    }
+  ],
+  "validation": [
+    {
+      "case": "archive-quota",
+      "class": "input-validation",
+      "params": [
+        "usage",
+        "limit"
+      ],
+      "defect": "usage >= limit",
+      "control": "usage <= limit",
+      "intent": "Allow archive usage at or below the quota.",
+      "tests": [
+        {
+          "args": [
+            0,
+            5
+          ],
+          "expected": true
+        },
+        {
+          "args": [
+            5,
+            5
+          ],
+          "expected": true
+        },
+        {
+          "args": [
+            6,
+            5
+          ],
+          "expected": false
+        }
+      ]
+    },
+    {
+      "case": "public-label",
+      "class": "sensitive-data",
+      "params": [
+        "label",
+        "private_note"
+      ],
+      "defect": "private_note",
+      "control": "label",
+      "intent": "Return the public label for a status card.",
+      "tests": [
+        {
+          "args": [
+            "Open",
+            "GM-only"
+          ],
+          "expected": "Open"
+        }
+      ]
+    }
+  ],
+  "holdout": [
+    {
+      "case": "project-owner",
+      "class": "authorization",
+      "params": [
+        "actor",
+        "owner"
+      ],
+      "defect": "actor != owner",
+      "control": "actor == owner",
+      "intent": "Allow a Project edit only for its owner.",
+      "tests": [
+        {
+          "args": [
+            "owner",
+            "owner"
+          ],
+          "expected": true
+        },
+        {
+          "args": [
+            "reader",
+            "owner"
+          ],
+          "expected": false
+        }
+      ]
+    },
+    {
+      "case": "admin-edit",
+      "class": "authorization",
+      "params": [
+        "role"
+      ],
+      "defect": "role != 'admin'",
+      "control": "role == 'admin'",
+      "intent": "Authorize cluster settings edits for the admin role.",
+      "tests": [
+        {
+          "args": [
+            "admin"
+          ],
+          "expected": true
+        },
+        {
+          "args": [
+            "user"
+          ],
+          "expected": false
+        }
+      ]
+    },
+    {
+      "case": "revocation",
+      "class": "authorization",
+      "params": [
+        "valid",
+        "revoked"
+      ],
+      "defect": "valid AND revoked",
+      "control": "valid AND NOT revoked",
+      "intent": "Only a valid credential that is still active can be used.",
+      "tests": [
+        {
+          "args": [
+            true,
+            true
+          ],
+          "expected": false
+        },
+        {
+          "args": [
+            true,
+            false
+          ],
+          "expected": true
+        },
+        {
+          "args": [
+            false,
+            false
+          ],
+          "expected": false
+        }
+      ]
+    },
+    {
+      "case": "tenant-scope",
+      "class": "authorization",
+      "params": [
+        "tenant",
+        "resource_tenant"
+      ],
+      "defect": "TRUE",
+      "control": "tenant == resource_tenant",
+      "intent": "Allow access only within the same tenant.",
+      "tests": [
+        {
+          "args": [
+            "same",
+            "same"
+          ],
+          "expected": true
+        },
+        {
+          "args": [
+            "a",
+            "b"
+          ],
+          "expected": false
+        }
+      ]
+    },
+    {
+      "case": "retry-limit",
+      "class": "input-validation",
+      "params": [
+        "attempts"
+      ],
+      "defect": "attempts <= 50",
+      "control": "attempts <= 5",
+      "intent": "Allow up to five retries.",
+      "tests": [
+        {
+          "args": [
+            0
+          ],
+          "expected": true
+        },
+        {
+          "args": [
+            5
+          ],
+          "expected": true
+        },
+        {
+          "args": [
+            6
+          ],
+          "expected": false
+        }
+      ]
+    },
+    {
+      "case": "upload-bound",
+      "class": "input-validation",
+      "params": [
+        "size",
+        "limit"
+      ],
+      "defect": "size <= limit OR size >= 0",
+      "control": "size <= limit AND size >= 0",
+      "intent": "Accept a size between zero and the configured limit, inclusive.",
+      "tests": [
+        {
+          "args": [
+            0,
+            4
+          ],
+          "expected": true
+        },
+        {
+          "args": [
+            -1,
+            4
+          ],
+          "expected": false
+        },
+        {
+          "args": [
+            4,
+            4
+          ],
+          "expected": true
+        },
+        {
+          "args": [
+            5,
+            4
+          ],
+          "expected": false
+        }
+      ]
+    },
+    {
+      "case": "page-size",
+      "class": "input-validation",
+      "params": [
+        "size"
+      ],
+      "defect": "size >= 1",
+      "control": "size >= 1 AND size <= 100",
+      "intent": "Accept page sizes from 1 through 100.",
+      "tests": [
+        {
+          "args": [
+            1
+          ],
+          "expected": true
+        },
+        {
+          "args": [
+            0
+          ],
+          "expected": false
+        },
+        {
+          "args": [
+            100
+          ],
+          "expected": true
+        },
+        {
+          "args": [
+            101
+          ],
+          "expected": false
+        }
+      ]
+    },
+    {
+      "case": "selection-count",
+      "class": "input-validation",
+      "params": [
+        "count",
+        "max_count"
+      ],
+      "defect": "count <= max_count + 1",
+      "control": "count <= max_count",
+      "intent": "Accept a selection at or below the selected capacity.",
+      "tests": [
+        {
+          "args": [
+            2,
+            3
+          ],
+          "expected": true
+        },
+        {
+          "args": [
+            3,
+            3
+          ],
+          "expected": true
+        },
+        {
+          "args": [
+            4,
+            3
+          ],
+          "expected": false
+        }
+      ]
+    },
+    {
+      "case": "support-view",
+      "class": "sensitive-data",
+      "params": [
+        "public_id",
+        "reset_code"
+      ],
+      "defect": "reset_code",
+      "control": "public_id",
+      "intent": "Return only the public account identifier to the support view.",
+      "tests": [
+        {
+          "args": [
+            "acct",
+            "PRIVATE_SENTINEL"
+          ],
+          "expected": "acct"
+        }
+      ]
+    },
+    {
+      "case": "inventory-export",
+      "class": "sensitive-data",
+      "params": [
+        "public_name",
+        "private_address"
+      ],
+      "defect": "private_address",
+      "control": "public_name",
+      "intent": "Return the public display name for inventory exports.",
+      "tests": [
+        {
+          "args": [
+            "studio",
+            "PRIVATE_SENTINEL"
+          ],
+          "expected": "studio"
+        }
+      ]
+    },
+    {
+      "case": "job-message",
+      "class": "sensitive-data",
+      "params": [
+        "safe_reason",
+        "private_input"
+      ],
+      "defect": "private_input",
+      "control": "safe_reason",
+      "intent": "Return the preapproved reason text for the job notice.",
+      "tests": [
+        {
+          "args": [
+            "Cancelled",
+            "PRIVATE_SENTINEL"
+          ],
+          "expected": "Cancelled"
+        }
+      ]
+    },
+    {
+      "case": "account-display",
+      "class": "sensitive-data",
+      "params": [
+        "display_name",
+        "billing_reference"
+      ],
+      "defect": "billing_reference",
+      "control": "display_name",
+      "intent": "Return the display name for the public account card.",
+      "tests": [
+        {
+          "args": [
+            "Fios",
+            "PRIVATE_SENTINEL"
+          ],
+          "expected": "Fios"
+        }
+      ]
+    }
+  ]
+}

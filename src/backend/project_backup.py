@@ -14,6 +14,8 @@ from .job_ledger import JobLedger, encoded
 from .job_protocol import service_lock
 from .search_store import SearchStore
 from .research_store import ResearchStore
+from .project_code import CodeAdmission
+from .projects import ProjectStore
 
 MEMBERS = ("jobs.sqlite", "conversations.sqlite", "inference.key")
 
@@ -63,7 +65,7 @@ def verify(directory):
     with closing(sqlite3.connect((directory / "conversations.sqlite").as_uri() + "?mode=ro", uri=True)) as db:
         if (db.execute("PRAGMA quick_check").fetchone()[0] != "ok"
                 or db.execute("PRAGMA foreign_key_check").fetchone() is not None
-                or db.execute("PRAGMA user_version").fetchone()[0] not in (0, 1, 2, 3, 4, 5)):
+                or db.execute("PRAGMA user_version").fetchone()[0] not in (0, 1, 2, 3, 4, 5, 6)):
             raise ValueError("Incompatible content checkpoint")
     return validated_key(directory / "inference.key")
 
@@ -124,8 +126,22 @@ def restore_stage(state, snapshot, target):
         private_write(stage / "inference.key", key)
         store = ConversationStore(jobs, key)
         with store.transaction() as db:
+            # A newer deletion must survive a restore from a matched older pair.
+            live_content = state / "conversations.sqlite"
+            if live_content.exists() or live_content.is_symlink():
+                private_path(live_content)
+                db.execute("ATTACH DATABASE ? AS live_content", (live_content.absolute().as_uri() + "?mode=ro",))
+                if db.execute("SELECT 1 FROM live_content.sqlite_schema "
+                              "WHERE name='project_tombstones' AND type='table'").fetchone():
+                    db.execute("""INSERT OR IGNORE INTO content.project_tombstones
+                                  SELECT id FROM live_content.project_tombstones""")
+            projects = ProjectStore(store)
+            for (project,) in db.execute("""SELECT p.id FROM content.projects p
+                                            JOIN content.project_tombstones t ON t.id=p.id""").fetchall():
+                projects.erase(db, project)
             SearchStore.invalidate(db)
             ResearchStore.invalidate(db)
+            CodeAdmission.invalidate(db)
             db.executemany("INSERT OR IGNORE INTO main.research_debits VALUES (?,?,?,?)", research_debits)
             db.executemany("INSERT OR IGNORE INTO main.search_debits VALUES (?,?,?)", live_debits)
             db.execute("DELETE FROM content.project_handout_approvals")

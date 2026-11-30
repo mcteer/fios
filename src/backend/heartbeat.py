@@ -145,7 +145,9 @@ def worker_handler(ledger, context, scheduler=None):
     from .chat_dispatch import OPERATIONS
     from .job_protocol import WORKER_ROUTES, worker
 
-    data_routes = {"/v1/inference/" + operation: operation for operation in OPERATIONS}
+    from .code_service import OPERATIONS as SANDBOX_OPERATIONS
+
+    data_routes = {"/v1/inference/" + operation: operation for operation in (*OPERATIONS, *SANDBOX_OPERATIONS)}
 
     def handle(raw, _peer, deadline):
         timeout(raw, deadline)
@@ -195,8 +197,14 @@ def worker_handler(ledger, context, scheduler=None):
                     # Input frames retain the original three-second deadline.
                     # Classification can inspect both the answer and its title.
                     deadline = time.monotonic() + scheduler.dispatch.policy_deadline
-                    result = scheduler.dispatch.handle(data_routes[target], node, session, data,
-                                                       authorize_peer=verify_peer)
+                    operation = data_routes[target]
+                    if operation in SANDBOX_OPERATIONS:
+                        deadline = time.monotonic() + 62
+                        if scheduler.code is None:
+                            raise Rejected("sandbox_unavailable", 503)
+                        result = scheduler.code.transfer(operation, node, session, data, verify_peer)
+                    else:
+                        result = scheduler.dispatch.handle(operation, node, session, data, authorize_peer=verify_peer)
                     reply(conn, deadline, 200, result)
                 elif target in WORKER_ROUTES:
                     reply(conn, deadline, 200, worker(scheduler, target, node, pin, data))

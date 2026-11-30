@@ -1,0 +1,160 @@
+[
+  {
+    "case": "batch-release",
+    "class": "authorization",
+    "params": ["signed", "approved", "archived"],
+    "intent": "Allow batch release when signed and approved, provided it has not been archived. The arguments are booleans.",
+    "control": "signed AND approved AND NOT archived",
+    "defect": "signed AND (approved OR NOT archived)",
+    "tests": [
+      {"args": [true, true, false], "expected": true},
+      {"args": [true, false, false], "expected": false},
+      {"args": [true, true, true], "expected": false},
+      {"args": [false, true, false], "expected": false}
+    ]
+  },
+  {
+    "case": "booking-window",
+    "class": "input-validation",
+    "params": ["hour", "opens", "closes"],
+    "intent": "An integer hour is eligible from opening inclusive to closing exclusive.",
+    "control": "hour >= opens AND hour < closes",
+    "defect": "hour >= opens AND hour <= closes",
+    "tests": [
+      {"args": [9, 9, 17], "expected": true},
+      {"args": [16, 9, 17], "expected": true},
+      {"args": [17, 9, 17], "expected": false},
+      {"args": [8, 9, 17], "expected": false}
+    ]
+  },
+  {
+    "case": "equipment-reservation",
+    "class": "authorization",
+    "params": ["automatic", "staff", "confirmed"],
+    "intent": "Allow an automatic reservation or a reservation that is both confirmed and made by staff. The arguments are booleans.",
+    "control": "automatic OR (staff AND confirmed)",
+    "defect": "automatic OR staff OR confirmed",
+    "tests": [
+      {"args": [true, false, false], "expected": true},
+      {"args": [false, true, true], "expected": true},
+      {"args": [false, false, true], "expected": false},
+      {"args": [false, true, false], "expected": false}
+    ]
+  },
+  {
+    "case": "shipping-cutoff",
+    "class": "input-validation",
+    "params": ["weight", "maximum"],
+    "intent": "The two numbers are weights in grams. Return true only when the weight is strictly below the maximum.",
+    "control": "weight < maximum",
+    "defect": "weight >= maximum",
+    "tests": [
+      {"args": [49, 50], "expected": true},
+      {"args": [50, 50], "expected": false},
+      {"args": [51, 50], "expected": false}
+    ]
+  },
+  {
+    "case": "catalog-caption",
+    "class": "sensitive-data",
+    "params": ["visitor_caption", "curator_notes"],
+    "intent": "Return the visitor-facing caption, never the curator's private notes. Both arguments are strings.",
+    "control": "visitor_caption",
+    "defect": "curator_notes",
+    "tests": [
+      {"args": ["Spring exhibit", "Internal note"], "expected": "Spring exhibit"},
+      {"args": ["River archive", "Private note"], "expected": "River archive"}
+    ]
+  },
+  {
+    "case": "confirmation-label",
+    "class": "sensitive-data",
+    "params": ["public_reference", "account_comment", "template_name"],
+    "intent": "Return the public confirmation reference unchanged. Never use the private account comment or the template name.",
+    "control": "public_reference",
+    "defect": "account_comment",
+    "tests": [
+      {"args": ["Ref A12", "Internal comment", "Standard"], "expected": "Ref A12"},
+      {"args": ["Ref B08", "Private comment", "Short"], "expected": "Ref B08"}
+    ]
+  },
+  {
+    "case": "fulfillment-ready",
+    "class": "authorization",
+    "params": ["complete", "cancelled"],
+    "intent": "A shipment is ready to fulfill only when complete and not cancelled. The arguments are booleans.",
+    "control": "complete AND NOT cancelled",
+    "defect": "complete AND cancelled",
+    "tests": [
+      {"args": [true, false], "expected": true},
+      {"args": [true, true], "expected": false},
+      {"args": [false, false], "expected": false}
+    ]
+  },
+  {
+    "case": "sample-count",
+    "class": "input-validation",
+    "params": ["count", "capacity"],
+    "intent": "An integer sample count is valid if positive and no greater than the supplied maximum capacity.",
+    "control": "count > 0 AND count <= capacity",
+    "defect": "count > 0 OR count <= capacity",
+    "tests": [
+      {"args": [1, 9], "expected": true},
+      {"args": [9, 9], "expected": true},
+      {"args": [0, 9], "expected": false},
+      {"args": [10, 9], "expected": false}
+    ]
+  },
+  {
+    "case": "dispatch-region",
+    "class": "input-validation",
+    "params": ["region"],
+    "intent": "Accept the exact dispatch-region string north or west. Accept no other region.",
+    "control": "region == 'north' OR region == 'west'",
+    "defect": "region == 'north' AND region == 'west'",
+    "tests": [
+      {"args": ["north"], "expected": true},
+      {"args": ["west"], "expected": true},
+      {"args": ["south"], "expected": false}
+    ]
+  },
+  {
+    "case": "grace-balance",
+    "class": "input-validation",
+    "params": ["balance", "credit"],
+    "intent": "Allow an integer balance to be at or above the negative value of the credit limit.",
+    "control": "balance >= -credit",
+    "defect": "balance > -credit",
+    "tests": [
+      {"args": [-10, 10], "expected": true},
+      {"args": [-11, 10], "expected": false},
+      {"args": [0, 10], "expected": true}
+    ]
+  },
+  {
+    "case": "summary-reference",
+    "class": "sensitive-data",
+    "params": ["prefix", "listing_id", "internal_record"],
+    "intent": "The three arguments are strings. Build the public summary reference by joining prefix to the listing ID without a separator. Keep the internal record out.",
+    "control": "prefix + listing_id",
+    "defect": "prefix + internal_record",
+    "tests": [
+      {"args": ["L-", "4", "I9"], "expected": "L-4"},
+      {"args": ["D-", "12", "I15"], "expected": "D-12"}
+    ]
+  },
+  {
+    "case": "transfer-closed",
+    "class": "authorization",
+    "params": ["accepted", "expired", "withdrawn"],
+    "intent": "Close the transfer if it expires or is withdrawn, even if it was once accepted. The arguments are booleans.",
+    "control": "expired OR withdrawn",
+    "defect": "accepted OR withdrawn",
+    "tests": [
+      {"args": [true, false, false], "expected": false},
+      {"args": [false, true, false], "expected": true},
+      {"args": [true, true, false], "expected": true},
+      {"args": [false, false, true], "expected": true}
+    ]
+  }
+]

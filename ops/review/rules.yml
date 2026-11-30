@@ -1,0 +1,24 @@
+rules:
+  - id: python-disable-tls-verification
+    languages: [python]
+    severity: ERROR
+    message: This request explicitly disables certificate verification.
+    pattern-either:
+      - pattern: requests.get(..., verify=False, ...)
+      - pattern: requests.post(..., verify=False, ...)
+      - pattern: requests.request(..., verify=False, ...)
+    metadata:
+      correction: Use certificate verification and configure a trusted CA if necessary.
+      regression: Assert the client keeps certificate verification enabled.
+  - id: javascript-disable-tls-verification
+    languages: [javascript]
+    severity: ERROR
+    message: This HTTPS configuration explicitly disables certificate verification.
+    pattern-either:
+      - pattern: >-
+          new https.Agent({..., rejectUnauthorized: false, ...})
+      - pattern: >-
+          https.request({..., rejectUnauthorized: false, ...}, ...)
+    metadata:
+      correction: Keep certificate verification enabled and configure a trusted CA if necessary.
+      regression: Assert the client keeps certificate verification enabled.

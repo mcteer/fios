@@ -105,14 +105,15 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(405, b"Read-only service\n")
 
     def chat_result(self, action, data):
-        slots = self.server.control_slots if action in {"stop", "research-stop", "delete"} else self.server.chat_slots
+        slots = self.server.control_slots if action in {"stop", "research-stop", "project-code-stop", "delete"} else self.server.chat_slots
         if not slots.acquire(blocking=False):
             return self.chat_reply(503, {"reason": "busy"})
         try:
             result = self.server.chat.call(action, data)
             if action == "project-handout-download":
                 return self.reply(200, result["text"].encode(), attachment=True)
-            return self.chat_reply(200, result)
+            status = 202 if action in {"project-code-start", "project-test-start"} else 200
+            return self.chat_reply(status, result)
         except BridgeError as error:
             return self.chat_reply(error.status, {"reason": str(error)})
         finally:

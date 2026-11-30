@@ -4,6 +4,7 @@ import json
 import secrets
 
 from .enrollment import Rejected, STUDIOS
+from .code_service import RESOURCE as SANDBOX, RESOURCES as PROJECT_CODE, REVIEW_RESOURCE
 from .inventory import read_services, valid_service_report
 from .job_ledger import ACTIVE, PROFILES, RESIDENT, encoded, identifier, integer, usage_counts
 from .model_catalog import RESEARCH_ALIAS, RESEARCH_FLOOR
@@ -24,6 +25,7 @@ class Scheduler:
         self.trial_hardware = trial_hardware
         self.trial_recipes = recipes({} if trial_recipes is None else trial_recipes)
         self.dispatch = None
+        self.code = None
         self.local_session = None
         self.clock = enrollment.clock
         initial_wall, initial_elapsed = enrollment.wall(), self.clock()
@@ -101,10 +103,13 @@ class Scheduler:
         db.execute("UPDATE holds SET kind='cleanup',grant=NULL WHERE job=?", (job["id"],))
         if outcome != "succeeded":
             self.reviews.samples.pop(job["id"], None)
+        if self.code is not None:
+            self.code.discard(job["id"])
 
     def sweep(self):
         """Commit fencing independently of any subsequent rejected worker request."""
-        with self.enrollment.lock, self.jobs.transaction() as db:
+        transaction = self.code.store.transaction if self.code is not None else self.jobs.transaction
+        with self.enrollment.lock, transaction() as db:
             now, wall = self.clock(), self.wall()
             self.reviews.purge(db)
             if self.operations:
@@ -118,6 +123,9 @@ class Scheduler:
                             self.stop(db, row, "failed", "profile_unavailable")
                     elif intent["resource_class"] == "inference" and not self.inference_profile(db, intent):
                         self.stop(db, row, "failed", "profile_unavailable")
+                    elif intent["resource_class"] in PROJECT_CODE:
+                        if self.code is None or not self.code.current(db, row["id"], intent):
+                            self.stop(db, row, "failed", "profile_or_source_changed")
                 expired_streams = db.execute("""
                     SELECT jobs.*, a.ticket FROM chat_attachments a
                     JOIN jobs ON jobs.id=a.job WHERE a.expires<=?
@@ -195,7 +203,18 @@ class Scheduler:
         single_capable = data.get("single_capable", research_revision is None)
         if type(single_capable) is not bool:
             raise Rejected("invalid")
-        self.capacity[slot] = dict(session=session, sequence=seq, available=available,
+        sandbox = data.get("sandbox_revision")
+        sandbox_ready = data.get("sandbox_ready", False)
+        if sandbox is not None and (slot not in STUDIOS or type(sandbox_ready) is not bool):
+            raise Rejected("invalid")
+        if sandbox is None and sandbox_ready:
+            raise Rejected("invalid")
+        review = data.get("review_revision")
+        if review is not None and slot not in STUDIOS:
+            raise Rejected("invalid")
+        self.capacity[slot] = dict(sandbox_revision=digest(sandbox) if sandbox is not None else None,
+                                   review_revision=digest(review) if review is not None else None,
+                                   sandbox_ready=sandbox_ready, session=session, sequence=seq, available=available,
                                    revision=revision, pressure=pressure, sampled_at=sampled, received=now,
                                    received_wall=self.wall(),
                                    pair_capable=data.get("version") in (2, 3, 5, 6), large_revision=large_revision,
@@ -274,6 +293,12 @@ class Scheduler:
             held.update(self.operations.draining(db))
             if self.operations_directory:
                 held.update(slot for slot in ("fios-core", *STUDIOS) if not self.admission_capacity(slot))
+        if intent["resource_class"] in PROJECT_CODE:
+            if self.code is None:
+                return []
+            slot = intent["sandbox"]["slot"]
+            return [slot] if slot not in held and self.code.fit(
+                db, intent, self.fresh(slot), slot, preparing=True) else []
         if intent["resource_class"] == "inference":
             profile = self.inference_profile(db, intent)
             if not profile:
@@ -485,7 +510,8 @@ class Scheduler:
 
     def describe(self, owner, *, job=None, after=0, diagnostics=False):
         """Compute queue reasons against one snapshot of evidence and holds."""
-        with self.enrollment.lock, self.jobs.transaction(write=False) as db:
+        transaction = self.code.store.transaction if self.code else self.jobs.transaction
+        with self.enrollment.lock, transaction(write=False) as db:
             rows = ([self.jobs.owned(db, owner, job)] if job else db.execute(
                 "SELECT * FROM jobs WHERE owner=? AND position>? ORDER BY position LIMIT 8",
                 (owner, after)))
@@ -559,7 +585,11 @@ class Scheduler:
         if hold is None:
             return {"action": "wait", "delay": 2}
         if hold["kind"] == "cleanup":
-            return {"action": "stop", "challenge": self.challenge(slot, session)}
+            result = {"action": "stop", "challenge": self.challenge(slot, session)}
+            if ((hold["job"] and self.is_sandbox(db, hold["job"]))
+                    or (self.code and slot == self.code.placement["slot"] and self.jobs.restoring(db))):
+                result["sandbox_cleanup"] = hold["job"] or "restore"
+            return result
         if hold["kind"] == "unload":
             return {"action": "unload", "revision": hold["revision"],
                     "challenge": self.challenge(slot, session),
@@ -592,6 +622,10 @@ class Scheduler:
                                        staged_artifact=authority.get("probe_digest", authority["artifact"]))
                 if "review" in approved:
                     result["trial"]["review"] = approved["review"]
+        if intent["resource_class"] == SANDBOX:
+            result["sandbox"] = {"artifact": intent["sandbox"]["artifact"], "incarnation": self.jobs.incarnation(db)}
+        elif intent["resource_class"] == REVIEW_RESOURCE:
+            result["defensive_review"] = intent["sandbox"]["model"]
         if intent["resource_class"] == "inference":
             profile = self.inference_profile(db, intent)
             project_work = "qualification" in intent
@@ -634,10 +668,15 @@ class Scheduler:
             self.challenges[slot] = challenge
         return challenge["token"]
 
+    @staticmethod
+    def is_sandbox(db, job):
+        row = db.execute("SELECT intent FROM jobs WHERE id=?", (job,)).fetchone()
+        return row and json.loads(row["intent"])["resource_class"] == SANDBOX
+
     def cleanup(self, db, slot, session, data):
         token = identifier(data["challenge"])
         sequence = integer(data["sequence"], 1, 2**63 - 1)
-        if data["disposition"] != "quiescent":
+        if data["disposition"] not in ("quiescent", "sandbox_quiescent"):
             raise Rejected("invalid")
         if self.cleaned.get(slot) == (session, token, sequence):
             return {}
@@ -650,6 +689,10 @@ class Scheduler:
                 or cap["received"] < challenge["received"] or cap["sampled_at"] < challenge["wall"]
                 or (held["kind"] == "unload" and cap["revision"] is not None)):
             raise Rejected("cleanup_required", 409)
+        if ((held["job"] and self.is_sandbox(db, held["job"]))
+                or (self.code and slot == self.code.placement["slot"] and self.jobs.restoring(db))):
+            if data["disposition"] != "sandbox_quiescent" or not cap.get("sandbox_ready"):
+                raise Rejected("cleanup_required", 409)
         db.execute("DELETE FROM holds WHERE slot=?", (slot,))
         if self.operations and held["kind"] == "unload":
             self.operations.settle_unload(db, slot, succeeded=True)
@@ -670,21 +713,28 @@ class Scheduler:
                 or row["state"] not in ACTIVE):
             raise Rejected("fenced", 409)
 
-    def authorize_payload(self, db, slot, session, data):
+    def authorize_slot(self, db, slot, session, data):
         job = identifier(data["job"])
         row = db.execute("SELECT * FROM jobs WHERE id=?", (job,)).fetchone()
         if (not row or row["state"] != "running" or data["epoch"] != self.epoch
                 or integer(data["generation"], 1, 2**63 - 1) != row["generation"]
                 or session != self.session(slot)):
             raise Rejected("fenced", 409)
+        if row["reporter"] != slot:
+            raise Rejected("fenced", 409)
+        hold = db.execute("SELECT * FROM holds WHERE slot=? AND job=?", (slot, job)).fetchone()
+        self.require_grant(hold, row, session, identifier(data["grant"]))
+        return row
+
+    def authorize_payload(self, db, slot, session, data):
+        row = self.authorize_slot(db, slot, session, data)
+        job = row["id"]
         intent = json.loads(row["intent"])
         if intent["resource_class"] != "inference":
             raise Rejected("fenced", 409)
         profile = self.inference_profile(db, intent)
-        if not profile or slot not in profile["peaks"] or row["reporter"] != slot:
+        if not profile or slot not in profile["peaks"]:
             raise Rejected("fenced", 409)
-        hold = db.execute("SELECT * FROM holds WHERE slot=? AND job=?", (slot, job)).fetchone()
-        self.require_grant(hold, row, session, identifier(data["grant"]))
         if "devices" in profile:
             peer_slot = STUDIOS[1]
             peer = db.execute("SELECT * FROM holds WHERE job=? AND slot=?", (job, peer_slot)).fetchone()
@@ -729,6 +779,10 @@ class Scheduler:
         budget = (trial or profile)["budgets"][slot] if large else None
         receipts = json.loads(row["receipts"])
         hold = db.execute("SELECT * FROM holds WHERE slot=? AND job=?", (slot, job)).fetchone()
+        if intent["resource_class"] in PROJECT_CODE:
+            if operation not in ("ready", "renew") or self.code is None or not self.code.fit(
+                    db, intent, self.fresh(slot), slot, preparing=operation == "ready"):
+                raise Rejected("fenced", 409)
         settlement = None
         review = trial.get("review") if large and trial else None
         if operation == "review-append":

@@ -1,0 +1,36 @@
+"""Exercise the actual Project code controls in disposable native HTTP and WebKit."""
+
+import argparse
+from contextlib import ExitStack
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--orbstack", action="store_true")
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[2]
+    with ExitStack() as resources:
+        staging = Path(resources.enter_context(TemporaryDirectory(prefix="fios-code-browser-")))
+        browser = staging / "webkit"
+        subprocess.run(["/usr/bin/xcrun", "swiftc", "-module-cache-path", staging / "modules",
+                        root / "tests/macos/check_code_webkit.swift", "-o", browser], check=True, timeout=90)
+        env = {**os.environ, "PYTHONPATH": str(root / "src"), "FIOS_CODE_TEST_WEBKIT": str(browser)}
+        if args.orbstack:
+            docker = ["docker", "--context", "orbstack"]
+            image = "fios-code-browser:" + secrets.token_hex(6)
+            subprocess.run([*docker, "build", "--quiet", "--tag", image, "."], cwd=root, check=True, timeout=180)
+            resources.callback(subprocess.run, [*docker, "image", "rm", image], capture_output=True, timeout=20)
+            env["FIOS_CHAT_TEST_IMAGE"] = image
+        subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests",
+                        "-p", "test_chat_web.py", "-k", "code_actions_in_webkit", "-v"],
+                       cwd=root, env=env, check=True, timeout=58)
+
+
+if __name__ == "__main__":
+    main()
