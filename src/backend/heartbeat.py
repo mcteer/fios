@@ -52,10 +52,16 @@ def read_request(connection, deadline):
     return method, target, headers, remainder
 
 
-def reply(connection, deadline, code, data=None):
-    body = b"" if data is None else json.dumps(data, allow_nan=False).encode("ascii")
+def reply(connection, deadline, code, data=None, *, binary_png=None):
+    media = "application/json"
+    if binary_png is None:
+        body = b"" if data is None else json.dumps(data, allow_nan=False).encode("ascii")
+    else:
+        if not isinstance(binary_png, bytes):
+            raise ValueError("Invalid PNG response")
+        media, body = "image/png", binary_png
     response = (f"HTTP/1.1 {code} {HTTPStatus(code).phrase}\r\nConnection: close\r\n"
-                f"Cache-Control: no-store\r\nContent-Type: application/json\r\n"
+                f"Cache-Control: no-store\r\nContent-Type: {media}\r\n"
                 f"Content-Length: {len(body)}\r\n\r\n").encode("ascii")
     timeout(connection, deadline)
     connection.sendall(response + body)
@@ -145,9 +151,13 @@ def worker_handler(ledger, context, scheduler=None):
     from .chat_dispatch import OPERATIONS
     from .job_protocol import WORKER_ROUTES, worker
 
+    from .art_transfer import OPERATIONS as ART_OPERATIONS
     from .code_service import OPERATIONS as SANDBOX_OPERATIONS
+    from .project_art import ART_JOB_OPERATIONS
+    from .art_transfer import ART_FRAME_LIMIT
 
-    data_routes = {"/v1/inference/" + operation: operation for operation in (*OPERATIONS, *SANDBOX_OPERATIONS)}
+    data_routes = {"/v1/inference/" + operation: operation
+                   for operation in (*OPERATIONS, *SANDBOX_OPERATIONS, *ART_OPERATIONS, *ART_JOB_OPERATIONS)}
 
     def handle(raw, _peer, deadline):
         timeout(raw, deadline)
@@ -170,7 +180,8 @@ def worker_handler(ledger, context, scheduler=None):
                         or headers.get_all("Content-Type", []) != ["application/json"]):
                     raise Rejected("framing")
                 size = int(sizes[0])
-                if size > BODY_LIMIT:
+                limit = ART_FRAME_LIMIT if target == "/v1/inference/art-upload" else BODY_LIMIT
+                if size > limit:
                     raise Rejected("size", 413)
                 data = json_object(read_exact(conn, remaining, size, deadline))
                 node = data.get("node")
@@ -187,7 +198,8 @@ def worker_handler(ledger, context, scheduler=None):
                     if type(version) is not int or version != 1:
                         raise Rejected("invalid")
                     with ledger.lock:
-                        ledger.authorize(node, pin, "inference")
+                        lane = "art-media" if data_routes[target] in ART_OPERATIONS else "inference"
+                        ledger.authorize(node, pin, lane)
 
                     def verify_peer():
                         if time.time() >= expires:
@@ -198,7 +210,19 @@ def worker_handler(ledger, context, scheduler=None):
                     # Classification can inspect both the answer and its title.
                     deadline = time.monotonic() + scheduler.dispatch.policy_deadline
                     operation = data_routes[target]
-                    if operation in SANDBOX_OPERATIONS:
+                    if operation in ART_JOB_OPERATIONS:
+                        if scheduler.art_service is None:
+                            raise Rejected("art_unavailable", 503)
+                        result = scheduler.art_service.transfer(operation, node, session, data, verify_peer)
+                    elif operation in ART_OPERATIONS:
+                        media = scheduler.art_media
+                        if media is None:
+                            raise Rejected("art_unavailable", 503)
+                        if operation == "art-upload":
+                            result = media.receive(node, session, data, verify_peer)
+                        else:
+                            result = media.read_input(operation, node, session, data, verify_peer)
+                    elif operation in SANDBOX_OPERATIONS:
                         deadline = time.monotonic() + 62
                         if scheduler.code is None:
                             raise Rejected("sandbox_unavailable", 503)

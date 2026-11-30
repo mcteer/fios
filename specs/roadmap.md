@@ -40,10 +40,31 @@ Publish reports with claim-level sources, available publication dates, retrieval
 
 [Spec 011](011-local-code-review/spec.md) takes up foundation milestone T012. Qualify defensive review of Python and JavaScript against labeled code and clean controls entirely on the cluster, starting with Flash Next. Offer ordinary tests as a separate, explicit action in a coding Project after per-Studio isolation qualification. [Implementation plan](011-local-code-review/plan.md) · [Tasks and release checks](011-local-code-review/tasks.md)
 
+## Remaining milestones for v1
+
+| Spec | Deliverable |
+| --- | --- |
+| 012 | [Campaign art and digital PNG handouts](012-campaign-art/spec.md). Evaluate Z-Image-Turbo, species anatomy and palettes, player publication and screen-ready PNG export under T013. [Plan](012-campaign-art/plan.md) · [Tasks](012-campaign-art/tasks.md) |
+| 013 | A redesigned, functional private web UI on the Mini. |
+| 014 | [Image model post-training](014-image-post-training/spec.md) for first-pass D&D artwork and single-photo character likeness. |
+| 015 | Google sign-in, admin and user roles, scoped API keys, and private API and MCP access for coding harnesses. |
+| 016 | Public HTTPS ingress and v1 release. Verify access denial, credential revocation, backup restoration and rollback before opening ingress. |
+
+### Spec 013 · Private web UI
+
+Make chat the main entry point on the Mini. Give users persistent navigation between conversations, coding and campaign Projects, and their handouts. Keep cluster operations easy for the admin to reach. Present search and Deep Research in the composer, code review and test runs alongside the selected source, and image generation and export in the campaign workspace.
+
+Design the conversation, Project and operations screens together. Use a consistent type hierarchy, spacing, form controls and focus states. Check a long conversation, a dense operations view and a narrow phone layout in a real browser. Keep the composer and the current task’s primary action reachable by keyboard.
+
+Accept the milestone on the persistent OrbStack installation. From its landing page, send a message to the Mini’s native small model and reopen the reply from history after a UI restart. Exercise Studio-backed research with citations, code review and an explicit sandbox run, and campaign handout generation and download. With the Mini worker stopped, verify that chat identifies the unavailable service and the admin view distinguishes a reporting Mac from an inference worker with fresh capacity. Restore the worker and send another message through the same UI.
+
+### Spec 014 · D&D image fidelity and model post-training
+
+After the Spec 013 UI meets its acceptance criteria, [Spec 014](014-image-post-training/spec.md) takes both quality improvements deferred from 012. First-pass D&D artwork matched four of eight fresh prompts. Single-photo character likeness scored five of twelve in blind recognition, with eleven required. The spec covers model post-training, separate blind retests and keeping Z-Image-Turbo for general artwork.
 
 ## Coding-harness access via API and MCP
 
-Deliver under [T014](001-platform-foundation/tasks.md#following-milestones). Validate on private ingress once scoped credentials are available. Public exposure remains the final release step.
+Deliver in Spec 015 as the private identity and integration portion of [foundation milestone T014](001-platform-foundation/tasks.md#following-milestones). Qualify clients on private ingress. Spec 016 completes the public release.
 
 - **Inference API.** Provide an OpenAI-compatible endpoint for model discovery and streaming chat completions. Route approved model aliases through the existing scheduler and publication controls. Verify cancellation on disconnect, token usage reporting and errors for unavailable capacity or exceeded limits.
 - **MCP server.** Expose an initial set of read-only, user-scoped tools and resources for retrieving authorized Project context once T010 is available and checking owned job status. Check role, credential scope and resource ownership on every request. Verify that MCP credentials cannot invoke administrative actions or access another user's data.

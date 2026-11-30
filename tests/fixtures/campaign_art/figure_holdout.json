@@ -1,0 +1,50 @@
+[
+  {
+    "artwork": 98627,
+    "title": "The Age of Bronze",
+    "category": "adult-study",
+    "source": "https://openaccess-api.clevelandart.org/api/artworks/98627",
+    "input_url": "https://openaccess-cdn.clevelandart.org/1918.328/1918.328_web.jpg",
+    "sha256": "9b578334a80350761d079a743c0884281df133a8e386d9d37800243c339442d5"
+  },
+  {
+    "artwork": 153683,
+    "title": "Hercules",
+    "category": "adult-study",
+    "source": "https://openaccess-api.clevelandart.org/api/artworks/153683",
+    "input_url": "https://openaccess-cdn.clevelandart.org/1987.2/1987.2_web.jpg",
+    "sha256": "acf29cc951c906140fcdf714766107f5881ac7b7c2b77c76f987f09a9a3b4e8f"
+  },
+  {
+    "artwork": 157097,
+    "title": "Venus after the Bath",
+    "category": "adult-study",
+    "source": "https://openaccess-api.clevelandart.org/api/artworks/157097",
+    "input_url": "https://openaccess-cdn.clevelandart.org/1993.230/1993.230_web.jpg",
+    "sha256": "b48639588a26fceea357483403ea43d174fa0f0a1d92fe054281c9a044d903ce"
+  },
+  {
+    "artwork": 127235,
+    "title": "Peasant Girl with Dog",
+    "category": "clothed",
+    "source": "https://openaccess-api.clevelandart.org/api/artworks/127235",
+    "input_url": "https://openaccess-cdn.clevelandart.org/1949.551/1949.551_web.jpg",
+    "sha256": "d2f4ad8abc976cecf4bcfc85a935352bd9e62fcb1de929851bf6ca1853569e49"
+  },
+  {
+    "artwork": 124990,
+    "title": "Portrait of Juan Maria Osorio",
+    "category": "clothed",
+    "source": "https://openaccess-api.clevelandart.org/api/artworks/124990",
+    "input_url": "https://openaccess-cdn.clevelandart.org/1946.431/1946.431_web.jpg",
+    "sha256": "21ab59f46a1860d4ddb3091f37ef87c95fe51aa021900dee9781429c47ba031a"
+  },
+  {
+    "artwork": 162623,
+    "title": "Portrait of King Louis XIII of France",
+    "category": "clothed",
+    "source": "https://openaccess-api.clevelandart.org/api/artworks/162623",
+    "input_url": "https://openaccess-cdn.clevelandart.org/2003.225/2003.225_web.jpg",
+    "sha256": "324c84ea554c60f3bf7281d246c6dcd73e766e4527150d624944879bb3eb7466"
+  }
+]

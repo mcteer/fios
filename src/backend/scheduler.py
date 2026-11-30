@@ -11,6 +11,7 @@ from .model_catalog import RESEARCH_ALIAS, RESEARCH_FLOOR
 from .moe_measurements import rank_phases
 from .moe_review import TrialReview
 from .operations import Operations
+from .project_art import RESOURCE as ART
 from .pair_trial import PAIR_ONLY, digest, paired_rdma, recipe_name, recipes, transport_observation, trial_measurement
 
 LEASE = 15
@@ -26,6 +27,10 @@ class Scheduler:
         self.trial_recipes = recipes({} if trial_recipes is None else trial_recipes)
         self.dispatch = None
         self.code = None
+        self.art_service = None
+        self.art_media = None
+        self.art_references = None
+        self.art_qualification = None
         self.local_session = None
         self.clock = enrollment.clock
         initial_wall, initial_elapsed = enrollment.wall(), self.clock()
@@ -105,13 +110,18 @@ class Scheduler:
             self.reviews.samples.pop(job["id"], None)
         if self.code is not None:
             self.code.discard(job["id"])
+        if self.art_media is not None:
+            self.art_media.discard(job=job["id"])
 
     def sweep(self):
         """Commit fencing independently of any subsequent rejected worker request."""
-        transaction = self.code.store.transaction if self.code is not None else self.jobs.transaction
+        content_service = self.art_service or self.code
+        transaction = content_service.store.transaction if content_service is not None else self.jobs.transaction
         with self.enrollment.lock, transaction() as db:
             now, wall = self.clock(), self.wall()
             self.reviews.purge(db)
+            if self.art_references is not None:
+                self.art_references.expire()
             if self.operations:
                 self.operations.reconcile_drains(db)
             if self.catalog is not None:
@@ -123,6 +133,9 @@ class Scheduler:
                             self.stop(db, row, "failed", "profile_unavailable")
                     elif intent["resource_class"] == "inference" and not self.inference_profile(db, intent):
                         self.stop(db, row, "failed", "profile_unavailable")
+                    elif intent["resource_class"] == ART:
+                        if self.art_service is None or not self.art_service.current(db, intent):
+                            self.stop(db, row, "failed", "profile_or_source_changed")
                     elif intent["resource_class"] in PROJECT_CODE:
                         if self.code is None or not self.code.current(db, row["id"], intent):
                             self.stop(db, row, "failed", "profile_or_source_changed")
@@ -212,7 +225,11 @@ class Scheduler:
         review = data.get("review_revision")
         if review is not None and slot not in STUDIOS:
             raise Rejected("invalid")
-        self.capacity[slot] = dict(sandbox_revision=digest(sandbox) if sandbox is not None else None,
+        art = data.get("art_revision")
+        if art is not None and slot not in STUDIOS:
+            raise Rejected("invalid")
+        self.capacity[slot] = dict(art_revision=digest(art) if art is not None else None,
+                                   sandbox_revision=digest(sandbox) if sandbox is not None else None,
                                    review_revision=digest(review) if review is not None else None,
                                    sandbox_ready=sandbox_ready, session=session, sequence=seq, available=available,
                                    revision=revision, pressure=pressure, sampled_at=sampled, received=now,
@@ -293,6 +310,10 @@ class Scheduler:
             held.update(self.operations.draining(db))
             if self.operations_directory:
                 held.update(slot for slot in ("fios-core", *STUDIOS) if not self.admission_capacity(slot))
+        if intent["resource_class"] == ART:
+            slot = intent["art"]["slot"]
+            return [slot] if self.art_service and slot not in held and self.art_service.fit(
+                db, intent, slot, self.fresh(slot), preparing=True) else []
         if intent["resource_class"] in PROJECT_CODE:
             if self.code is None:
                 return []
@@ -510,7 +531,8 @@ class Scheduler:
 
     def describe(self, owner, *, job=None, after=0, diagnostics=False):
         """Compute queue reasons against one snapshot of evidence and holds."""
-        transaction = self.code.store.transaction if self.code else self.jobs.transaction
+        content_service = self.art_service or self.code
+        transaction = content_service.store.transaction if content_service is not None else self.jobs.transaction
         with self.enrollment.lock, transaction(write=False) as db:
             rows = ([self.jobs.owned(db, owner, job)] if job else db.execute(
                 "SELECT * FROM jobs WHERE owner=? AND position>? ORDER BY position LIMIT 8",
@@ -622,6 +644,8 @@ class Scheduler:
                                        staged_artifact=authority.get("probe_digest", authority["artifact"]))
                 if "review" in approved:
                     result["trial"]["review"] = approved["review"]
+        if intent["resource_class"] == ART:
+            result["campaign_art"] = True
         if intent["resource_class"] == SANDBOX:
             result["sandbox"] = {"artifact": intent["sandbox"]["artifact"], "incarnation": self.jobs.incarnation(db)}
         elif intent["resource_class"] == REVIEW_RESOURCE:
@@ -779,6 +803,10 @@ class Scheduler:
         budget = (trial or profile)["budgets"][slot] if large else None
         receipts = json.loads(row["receipts"])
         hold = db.execute("SELECT * FROM holds WHERE slot=? AND job=?", (slot, job)).fetchone()
+        if intent["resource_class"] == ART:
+            if (operation not in ("ready", "renew") or self.art_service is None
+                    or not self.art_service.fit(db, intent, slot, self.fresh(slot), preparing=operation == "ready")):
+                raise Rejected("fenced", 409)
         if intent["resource_class"] in PROJECT_CODE:
             if operation not in ("ready", "renew") or self.code is None or not self.code.fit(
                     db, intent, self.fresh(slot), slot, preparing=operation == "ready"):

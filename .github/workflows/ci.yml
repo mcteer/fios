@@ -23,7 +23,7 @@ jobs:
         env:
           SPECIFY_FEATURE_NO_PERSIST: "1"
         run: |
-          for feature in specs/001-platform-foundation specs/002-studio-enrollment specs/003-job-ledger-scheduling specs/004-private-chat-coding specs/005-paired-studio-inference specs/006-large-moe-qualification specs/007-cluster-operations specs/008-project-library specs/009-live-web-search specs/010-deep-research specs/011-local-code-review; do
+          for feature in specs/001-platform-foundation specs/002-studio-enrollment specs/003-job-ledger-scheduling specs/004-private-chat-coding specs/005-paired-studio-inference specs/006-large-moe-qualification specs/007-cluster-operations specs/008-project-library specs/009-live-web-search specs/010-deep-research specs/011-local-code-review specs/012-campaign-art; do
             SPECIFY_FEATURE_DIRECTORY="$feature" bash .specify/scripts/bash/check-prerequisites.sh --json --require-spec --require-tasks
           done
 
@@ -51,6 +51,9 @@ jobs:
 
       - name: Run portable defensive review and sandbox contract tests
         run: make code-review-test
+
+      - name: Run portable campaign art tests
+        run: make campaign-art-test
 
       - name: Run portable Project tests
         run: make projects-test

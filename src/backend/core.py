@@ -15,7 +15,7 @@ import time
 
 from frontend.dashboard import STATIC, STYLE, render
 
-from .chat_bridge import BridgeError, ChatBridge, REQUEST_LIMIT
+from .chat_bridge import ART_MEDIA_ACTIONS, BridgeError, ChatBridge, REFERENCE_LIMIT, REQUEST_LIMIT
 
 from .inventory import OBSERVATIONS, read_node
 from .local_access import local_role
@@ -45,6 +45,8 @@ class Handler(BaseHTTPRequestHandler):
         policy = "default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
         if csrf:
             policy += "script-src 'self'; connect-src 'self'; form-action 'self'"
+            if self.path in ("/projects", "/image"):
+                policy += "; img-src blob:"
             self.send_header("Set-Cookie", f"fios-chat={csrf}; Path=/; SameSite=Strict; HttpOnly")
         else:
             policy += "form-action 'none'"
@@ -52,7 +54,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         if attachment:
-            self.send_header("Content-Disposition", 'attachment; filename="handout.txt"')
+            filename = "handout.png" if attachment == "handout.png" else "handout.txt"
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         if status == 405:
             self.send_header("Allow", "GET")
         try:
@@ -69,7 +72,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, b"Local operator access required\n")
         if self.path == "/healthz":
             return self.reply(200, b"ok\n")
-        if self.server.chat and (self.path in {"/chat", "/chat.js", "/projects", "/projects.js"} or
+        if self.server.chat and (self.path in {"/chat", "/chat.js", "/projects", "/projects.js", "/image"} or
                                  self.path.startswith("/api/v1/chat/")):
             return self.chat_get()
         if self.server.operations and self.path.startswith("/api/v1/operations/"):
@@ -105,11 +108,19 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(405, b"Read-only service\n")
 
     def chat_result(self, action, data):
-        slots = self.server.control_slots if action in {"stop", "research-stop", "project-code-stop", "delete"} else self.server.chat_slots
+        if action in ART_MEDIA_ACTIONS:
+            slots = self.server.media_slots
+        elif action in {"stop", "research-stop", "project-code-stop", "project-art-stop", "delete"}:
+            slots = self.server.control_slots
+        else:
+            slots = self.server.chat_slots
         if not slots.acquire(blocking=False):
             return self.chat_reply(503, {"reason": "busy"})
         try:
             result = self.server.chat.call(action, data)
+            if action in ART_MEDIA_ACTIONS:
+                return self.reply(200, result, "image/png",
+                                  attachment="handout.png" if action.endswith("-download") else False)
             if action == "project-handout-download":
                 return self.reply(200, result["text"].encode(), attachment=True)
             status = 202 if action in {"project-code-start", "project-test-start"} else 200
@@ -129,9 +140,11 @@ class Handler(BaseHTTPRequestHandler):
         return values[0] if len(values) == 1 and re.fullmatch(r"[0-9a-f]{64}", values[0]) else None
 
     def chat_get(self):
-        if self.path in ("/chat", "/projects"):
+        if self.path in ("/chat", "/projects", "/image"):
             csrf = self.chat_cookie() or secrets.token_hex(32)
-            page = Template((STATIC / (self.path[1:] + ".html")).read_text()).substitute(csrf=csrf)
+            name = "chat.html" if self.path == "/chat" else "projects.html"
+            page = Template((STATIC / name).read_text()).substitute(
+                csrf=csrf, image_page=" direct-image-page" if self.path == "/image" else "")
             return self.reply(200, page.encode(), "text/html; charset=utf-8", csrf=csrf)
         if self.path in ("/chat.js", "/projects.js"):
             return self.reply(200, (STATIC / self.path[1:]).read_bytes(), "application/javascript")
@@ -272,14 +285,18 @@ class Handler(BaseHTTPRequestHandler):
         if (cookie is None or len(tokens) != 1 or not re.fullmatch(r"[0-9a-f]{64}", tokens[0])
                 or not compare_digest(cookie, tokens[0])):
             return self.chat_reply(403, {"reason": "csrf"})
+        reference = chat and self.path == prefix + "project-art-reference"
+        content_type = "application/octet-stream" if reference else "application/json"
         sizes = self.headers.get_all("Content-Length", [])
-        if (self.headers.get_all("Content-Type", []) != ["application/json"]
+        if (self.headers.get_all("Content-Type", []) != [content_type]
                 or "Transfer-Encoding" in self.headers or len(sizes) != 1
                 or not re.fullmatch(r"[0-9]{1,8}", sizes[0])):
             return self.chat_reply(400, {"reason": "framing"})
         size = int(sizes[0])
-        if size > (4096 if operations else REQUEST_LIMIT):
+        if size > (REFERENCE_LIMIT if reference else 4096 if operations else REQUEST_LIMIT):
             return self.chat_reply(413, {"reason": "too_large"})
+        if reference:
+            return self.upload_reference(size)
         action = "submit" if operations else self.path[len(prefix):]
         chat_actions = {"create", "delete", "stop", "submit",
                         "search-preview", "search-confirm", "search-status", "search-cancel",
@@ -296,6 +313,26 @@ class Handler(BaseHTTPRequestHandler):
         if operations:
             return self.operations_result(action, data)
         return self.chat_result(action, data)
+
+    def upload_reference(self, size):
+        projects = self.headers.get_all("X-Art-Project", [])
+        if len(projects) != 1 or not re.fullmatch(r"[a-f0-9]{32}", projects[0]) or size < 1:
+            return self.chat_reply(400, {"reason": "invalid"})
+        if self.headers.get_all("X-Art-Photo-Permission", []) != ["confirmed"]:
+            return self.chat_reply(403, {"reason": "photo_permission_required"})
+        if not self.server.reference_slots.acquire(blocking=False):
+            return self.chat_reply(503, {"reason": "busy"})
+        try:
+            photo = self.rfile.read(size)
+            if len(photo) != size:
+                return self.chat_reply(400, {"reason": "invalid"})
+            return self.chat_reply(200, self.server.chat.upload_reference(projects[0], photo))
+        except BridgeError as error:
+            return self.chat_reply(error.status, {"reason": str(error)})
+        except OSError:
+            return self.chat_reply(400, {"reason": "invalid"})
+        finally:
+            self.server.reference_slots.release()
 
     do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_HEAD = method_denied
 
@@ -328,6 +365,8 @@ def create_server(directory, port=8741, snapshot_port=8743, *, chat=None, operat
     server.operations = operations
     server.chat_slots = BoundedSemaphore(4)
     server.control_slots = BoundedSemaphore(2)
+    server.media_slots = BoundedSemaphore(2)
+    server.reference_slots = BoundedSemaphore(2)
     server.stream_lock = Lock()
     server.stream_jobs = set()
     server.directory = directory

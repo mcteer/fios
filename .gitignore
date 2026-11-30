@@ -5,3 +5,4 @@ __pycache__/
 .venv/
 .fios/
 .DS_Store
+/art-benchmark-candidates/

@@ -18,6 +18,12 @@ The process binds to IPv4 loopback inside OrbStack host networking. This bootstr
 
 In OrbStack, open the `fios` Compose project and select `fios-core-1`. Use `make dashboard-stop` to stop the sampler and remove the service. Observations remain under the Git-ignored `.fios/observations/` directory. The UI mounts only that directory, read-only. The supplied `.env.local` is excluded from Git and the Docker build. These commands do not load it.
 
+## Campaign images
+
+In a qualified private deployment, open **Create image** from a campaign Project or visit `/image`. Enter a description, choose the size and aspect ratio, and select **Generate**. The Studio renders with local Z-Image-Turbo and checks the output. Approved private editions live in the campaign’s Mini database. Player access requires a separately checked and approved edition. An illustrated handout downloads as one PNG.
+
+Spec 012 completed native qualification on Studio A for general Z-Image-Turbo generation, illustrated PNG handouts and the two-image region edit. Installed activation uses the local operator controls. Spec 014 carries forward first-pass D&D fidelity and single-photo character likeness. The blind portrait trial recognized 5 of 12 people, so the single-photo option stays disabled. A two-image head or face replacement has its own Studio qualification. The native operating checks and operator controls are in the [Spec 012 quickstart](specs/012-campaign-art/quickstart.md).
+
 ## Source layout
 
 | Directory | Owns |
@@ -92,6 +98,8 @@ The dedicated management Compose project serves read-only native telemetry at `/
 After a reboot, sign into the macOS desktop as the OrbStack owner to start the login-domain supervisor and management release watchdog. On the affected host, use `launchctl print gui/$(id -u)/local.fios.supervisor` and `launchctl print gui/$(id -u)/local.fios.management-activator` to verify those jobs. Check the management container with `docker --context orbstack ps`. A failed signed activation leaves the affected hosts drained. Use the dashboard to verify the restored release and fresh readiness before resuming them. [Cluster operations recovery and rollout](specs/007-cluster-operations/quickstart.md)
 
 Native inference and checker workers use the Pydantic AI slim dependency set. Use a dedicated Python 3.15 environment for the worker and install the locked dependencies with `python -m pip --isolated install --only-binary=:all: --require-hashes -r src/agent/requirements-harness.txt`. Run `make check PYTHON=/path/to/worker-venv/bin/python` with that interpreter. MLX continues to run in its separately pinned native model environment. [Harness development guidance](src/agent/AGENTS.md)
+
+Type a message and select **Send**. Chat automatically uses the general or coding model when available. Ask for current information to use web search, or ask for Deep Research directly in the message. Before a standard web search, fios shows the exact query and its recipient for confirmation. Model overrides and conversation actions are in **Chat options**.
 
 The native enrollment service enables chat only with a private inference key, a loopback policy port, and a pinned policy revision. The UI receives its separate bridge key. Record an operator-reviewed qualification report with `model-record`, then use `model-promote` with the expected current revision. Use `model-withdraw` to fence affected work. Compare the artifacts and reports against the qualification criteria before importing them. [Qualification and rollback procedure](specs/004-private-chat-coding/quickstart.md)
 

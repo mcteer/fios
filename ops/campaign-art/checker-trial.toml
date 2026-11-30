@@ -1,0 +1,22 @@
+# Identity of the tested local candidates. This file grants no serving authority.
+[brief]
+pack_manifest_sha256 = "2b879488493abdbcdc5f80ee549e643669cfa61ad842db7df79eecf3d6be1bcc"
+engine_lock = "flash-next-macos-arm64.lock"
+python = "3.15.2"
+temperature = 0
+enable_thinking = false
+max_tokens = 240
+
+[vision]
+repository = "Qwen/Qwen3-VL-8B-Instruct-GGUF"
+revision = "f982a07559d4a2f6c8744d840bf6fccab30eea96"
+model = "Qwen3VL-8B-Instruct-Q4_K_M.gguf"
+model_sha256 = "67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2"
+processor = "mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf"
+processor_sha256 = "c6ba85508d82f42590e6eb77d5340369ab6fecf107a7561d809523d8aa5f3bfd"
+runtime_url = "https://github.com/ggml-org/llama.cpp/releases/download/b8400/llama-b8400-bin-macos-arm64.tar.gz"
+runtime_sha256 = "d62e6f44fffdb54c35d6ac0bf6d8123c44c590b31053c33f941f5d8d3c5c8420"
+context = 8192
+temperature = 0
+seed = 0
+max_tokens = 160

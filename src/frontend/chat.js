@@ -68,13 +68,33 @@ function report(error) {
   statusLine.textContent = messages[error.message] ?? "Chat is temporarily unavailable.";
 }
 
+function chatIntent(prompt) {
+  const text = prompt.trim();
+  const asksResearch = /^(?:please\s+)?(?:(?:run|start|do|conduct)\s+(?:a\s+)?)?deep research\b(?:\s+(?:on|into|about)\b|:)/i.test(text);
+  const asksInventory = /^(?:please\s+)?(?:(?:show|check|report|give me|what is|what's)\s+(?:me\s+)?(?:the\s+)?)?(?:fios\s+)?cluster\s+(?:status|health|capacity)\b/i.test(text);
+  const coding = /(?:```|\b(?:python|javascript|typescript|sql|rust|swift|stack trace|unit tests?|git diff|source code|refactor|compile error)\b)/i.test(text);
+  const search = /\b(?:search (?:the web|online)|look (?:it )?up|browse the web|check (?:online|the web)|latest|as of today|current (?:version|release|price|weather)|today['’]s|breaking news|(?:weather|forecast)\b.{0,60}\btoday)\b/i.test(text);
+  const automatic = asksInventory || !coding ? "general-chat" : "coding";
+  const selected = alias.value;
+  const available = catalog?.aliases;
+  let route = selected !== "auto" ? selected : available?.[automatic]?.available ? automatic
+    : ["general-chat", "coding", "paired-coding", "large-moe"].find(model => available?.[model]?.available) ?? automatic;
+  const wantsInventory = asksInventory || select("inventory").checked;
+  if (selected === "auto" && search && searchToggle.checked && !wantsInventory && !available?.[route]?.search) {
+    route = ["general-chat", "coding"].find(model => available?.[model]?.available && available[model].search) ?? route;
+  }
+  const inventory = route === "general-chat" && wantsInventory;
+  return {route, inventory, research: researchMode.checked || asksResearch,
+    search: search && !inventory && searchToggle.checked && available?.[route]?.search === true};
+}
+
 function controls() {
   select("large-moe-limits").hidden = alias.value !== "large-moe";
   const research = catalog?.research;
-  const useResearch = researchMode.checked;
-  select("inventory").disabled = alias.value !== "general-chat" || useResearch;
-  const searchAvailable = catalog?.aliases[alias.value]?.search === true;
-  const useSearch = searchAvailable && searchToggle.checked && !(alias.value === "general-chat" && select("inventory").checked);
+  const intent = chatIntent(promptBox.value);
+  const useResearch = intent.research;
+  select("inventory").disabled = !["auto", "general-chat"].includes(alias.value) || useResearch;
+  const searchAvailable = catalog?.aliases[intent.route]?.search === true;
   const searchInProgress = Boolean(searchDraft || searchReceipt);
   const locked = submitting || searchInProgress || Boolean(researchReceipt);
   select("search-option").hidden = !searchAvailable && !useResearch;
@@ -92,23 +112,19 @@ function controls() {
       message = "Turn on Web search to start research.";
     } else if (research?.available && research.revision && limits) {
       const recipients = [research.provider, research.upstream].filter(Boolean).join(" and ");
-      message = "Use a public topic. fios sends search terms to " + recipients +
-        " and reads public pages found in the results. " + research.reader_rules +
-        " Up to " + limits.searches + " searches, " + limits.reads + " page reads, " +
-        limits.seconds + " seconds, " + limits.bytes + " bytes per response and " +
-        limits.tokens + " tokens.";
+      message = "Deep Research uses public search terms and reads public pages. Search provider: " + recipients + ".";
       if (research.reason === "waiting_capacity") message += " Waiting for Studio capacity.";
     }
     if (disclosure.textContent !== message) disclosure.textContent = message;
   }
-  select("send").textContent = useResearch ? "Start research" : useSearch ? "Review web search" : "Send";
   const canSend = useResearch ? searchToggle.checked && research?.available &&
       Boolean(research.revision) && research.reason !== "waiting_capacity"
-    : catalog?.aliases[alias.value]?.available;
+    : catalog?.aliases[intent.route]?.available;
   select("send").disabled = locked || busy.has(currentTurn?.state) || !canSend;
   select("stop").disabled = submitting || !busy.has(currentTurn?.state) || currentTurn?.state === "stopping";
   if (searchReceipt) select("stop").disabled = cancellingSearch;
   if (researchReceipt) select("stop").disabled = submitting || stoppingResearch;
+  select("stop").hidden = !busy.has(currentTurn?.state) && !searchReceipt && !researchReceipt;
   select("delete").disabled = submitting || conversation === null;
 }
 
@@ -120,6 +136,7 @@ async function loadCatalog() {
   };
   const reasons = { unqualified: "unavailable", occupied: "busy", waiting_capacity: "waiting for capacity" };
   for (const option of alias.options) {
+    if (option.value === "auto") continue;
     const model = catalog.aliases[option.value];
     option.disabled = !model?.available;
     option.textContent = labels[option.value] + (reasons[model?.reason] ? " · " + reasons[model?.reason] : "");
@@ -293,7 +310,6 @@ async function openConversation(id) {
     try {
       const recovered = await api("research-status", { id, key: null });
       if (conversation === id && observed === researchVersion && activeResearch.has(recovered.state)) {
-        researchMode.checked = true;
         rememberResearch({ id, key: recovered.key ?? null });
         await showResearch(recovered);
       }
@@ -313,27 +329,29 @@ select("composer").addEventListener("submit", async (event) => {
   submitting = true;
   controls();
   try {
-    if (researchMode.checked) {
+    const intent = chatIntent(promptBox.value);
+    if (intent.research) {
       await startResearch();
       return;
     }
     if (!pending) pending = { createKey: key(), key: key(), prompt: promptBox.value,
-      alias: alias.value, inventory: alias.value === "general-chat" && select("inventory").checked,
+      alias: intent.route, inventory: intent.inventory, search: intent.search,
       incarnation: catalog.incarnation, parent: currentTurn?.job ?? null };
     if (!conversation) {
       const created = await api("create", { key: pending.createKey });
       conversation = created.id;
     }
     const { key: requestKey, prompt, alias: selectedModel, incarnation, parent, inventory } = pending;
-    if (searchToggle.checked && catalog.aliases[selectedModel]?.search && !inventory) {
+    if (pending.search) {
       approvedPreview = null;
       searchDraft = { id: conversation, key: requestKey, prompt, alias: selectedModel, incarnation, parent };
       select("search-query").value = Array.from(prompt.replace(/\s+/g, " ").trim()).slice(0, 128).join("");
-      select("search-recipient").textContent = "";
-      select("search-confirm").textContent = "Preview query";
+      select("search-recipient").textContent = "Checking the search query…";
+      select("search-confirm").textContent = "Review search query";
       select("search-preview").hidden = false;
-      select("search-query").focus();
       pending = null;
+      await prepareSearch();
+      select("search-confirm").focus();
       return;
     }
     const turn = await api("submit", { id: conversation, key: requestKey, prompt,
@@ -369,6 +387,17 @@ select("search-decline").addEventListener("click", () => {
   controls();
 });
 
+async function prepareSearch() {
+  const query = select("search-query").value;
+  const draft = searchDraft;
+  const result = await api("search-preview", { ...draft, query });
+  if (searchDraft !== draft || select("search-query").value !== query) return;
+  approvedPreview = result;
+  select("search-recipient").textContent =
+    "Send “" + result.query + "” to " + result.recipients.join(", ") + "?";
+  select("search-confirm").textContent = "Confirm and search";
+}
+
 select("search-preview").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!searchDraft || submitting) return;
@@ -377,13 +406,9 @@ select("search-preview").addEventListener("submit", async (event) => {
   select("search-query").disabled = true;
   select("search-decline").disabled = true;
   try {
-    const query = select("search-query").value;
     if (!approvedPreview) {
       searchDraft.key = key();
-      approvedPreview = await api("search-preview", { ...searchDraft, query });
-      select("search-recipient").textContent =
-        "Send “" + approvedPreview.query + "” to " + approvedPreview.recipients.join(", ") + "?";
-      select("search-confirm").textContent = "Confirm and search";
+      await prepareSearch();
       return;
     }
     searchReceipt = { id: conversation, receipt: approvedPreview.id };
@@ -622,6 +647,10 @@ select("delete").addEventListener("click", async () => {
 
 select("new").addEventListener("click", () => openConversation(null).catch(report));
 select("more").addEventListener("click", () => loadHistory(nextHistory).catch(report));
+promptBox.addEventListener("input", () => {
+  pending = null;
+  controls();
+});
 alias.addEventListener("change", controls);
 select("inventory").addEventListener("change", controls);
 researchMode.addEventListener("change", controls);
@@ -635,7 +664,6 @@ const recoveredResearch = savedResearch();
 if (recoveredResearch) {
   researchReceipt = recoveredResearch;
   conversation = recoveredResearch.id;
-  researchMode.checked = true;
   readThread().catch(report);
 }
 
