@@ -41,7 +41,12 @@ class Reporter:
             deadline = time.monotonic() + timeout
             connection.request("POST", path, json.dumps(body, allow_nan=False).encode("ascii"),
                                {"Content-Type": "application/json", "Connection": "close"})
-            return read_reply(connection.sock, deadline, 4096)
+            limit = 4096
+            if path in ("/v1/inference/art-composition-input", "/v1/inference/art-reference-input"):
+                from .art_transfer import ART_FRAME_LIMIT
+
+                limit = ART_FRAME_LIMIT
+            return read_reply(connection.sock, deadline, limit)
         finally:
             connection.close()
 

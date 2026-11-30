@@ -18,6 +18,8 @@ from .projects import ProjectStore, SCHEMA as PROJECT_SCHEMA
 from .projects import TOMBSTONES as PROJECT_TOMBSTONES
 from .project_handouts import SCHEMA as HANDOUT_SCHEMA
 from .project_generation import SCHEMA as GENERATION_SCHEMA
+from .art_qualification import SCHEMA as ART_DECISIONS
+from .art_storage import SCHEMA as ART_SCHEMA
 from .project_code import SCHEMA as CODE_SCHEMA
 from .code_qualification import SCHEMA as CODE_QUALIFICATIONS
 
@@ -87,7 +89,7 @@ class ConversationStore:
         with closing(self.jobs.connect()) as db:
             self.attach(db)
             version = db.execute("PRAGMA content.user_version").fetchone()[0]
-            if version not in (0, 1, 2, 3, 4, 5, 6):
+            if version not in (0, 1, 2, 3, 4, 5, 6, 7):
                 raise ValueError("Unsupported content schema")
             db.executescript(SCHEMA)
             if version < 3:
@@ -96,8 +98,8 @@ class ConversationStore:
 
             db.executescript("BEGIN IMMEDIATE;" + SEARCH_SCHEMA + SEARCH_QUALIFICATIONS
                              + RESEARCH_SCHEMA + RESEARCH_QUALIFICATION + CODE_SCHEMA + CODE_QUALIFICATIONS
-                             + PROJECT_TOMBSTONES
-                             + "PRAGMA content.user_version=6; COMMIT;")
+                             + PROJECT_TOMBSTONES + ART_SCHEMA + ART_DECISIONS
+                             + "PRAGMA content.user_version=7; COMMIT;")
 
     def attach(self, db):
         db.execute("ATTACH DATABASE ? AS content", (self.path.as_uri() + "?mode=rw",))
@@ -137,6 +139,20 @@ class ConversationStore:
             WHERE j.id=run.job AND run.state IN ('queued','running')
               AND (run.incarnation!=? OR j.state NOT IN ('queued','preparing','running'))
         """, (incarnation,))
+        db.execute("""
+            UPDATE content.project_art_requests AS request
+            SET state=CASE WHEN j.outcome='cancelled' OR j.state='cancelled' THEN 'cancelled'
+                           ELSE 'stale' END,
+                charge=length(cast(request.metadata AS blob))
+            FROM main.jobs j
+            WHERE json_extract(j.intent,'$.resource_class')='campaign_art'
+              AND j.request_key='art:' || request.id
+              AND request.state IN ('queued','running','checking')
+              AND (request.incarnation!=? OR j.state NOT IN ('queued','preparing','running'))
+        """, (incarnation,))
+        db.execute("""DELETE FROM content.project_illustrations WHERE id IN (
+            SELECT id FROM content.project_art_requests WHERE state IN ('stale','failed','withheld','cancelled')
+        )""")
         db.execute("""UPDATE content.search_attempts SET state='expired', prompt='', query=''
                       WHERE state='previewed' AND incarnation=? AND expires<=?""", (incarnation, self.jobs.wall()))
         db.execute("""

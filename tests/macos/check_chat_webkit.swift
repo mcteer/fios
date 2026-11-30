@@ -64,10 +64,31 @@ final class Acceptance: NSObject, WKNavigationDelegate, WKUIDelegate {
         (() => {
           const control = (id) => document.getElementById(id);
           switch (\(interaction)) {
-            case 0:
+            case 0: {
+              const settings = ["alias", "inventory", "web-search", "deep-research", "copy-project", "delete"];
+              if (settings.some(id => control(id).getClientRects().length) ||
+                  control("alias").value !== "auto" || !control("stop").hidden ||
+                  control("send").textContent.trim() !== "Send")
+                throw Error("The main composer exposes optional controls");
+              const previousCatalog = catalog;
+              try {
+                catalog = {aliases: {
+                  "general-chat": {available: true, search: true},
+                  "coding": {available: true, search: true}
+                }};
+                if (chatIntent("Hello there").search || chatIntent("Hello there").route !== "general-chat" ||
+                    chatIntent("Write a Python function").route !== "coding" ||
+                    !chatIntent("Find the latest Swift release").search ||
+                    !chatIntent("Show the fios cluster status").inventory ||
+                    !chatIntent("Deep research on renewable energy").research)
+                  throw Error("Plain text route selection did not match the message");
+              } finally {
+                catalog = previousCatalog;
+              }
               control("prompt").value = "WebKit disposable turn";
               control("composer").requestSubmit();
               return true;
+            }
             case 1:
               if (control("stop").disabled || !control("history").querySelector("button")) return false;
               control("stop").click();

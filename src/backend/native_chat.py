@@ -77,6 +77,7 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
     from .projects import ProjectStore
     from .project_handouts import ACTIONS as HANDOUT_ACTIONS, HandoutService
     from .project_generation import ACTIONS as GENERATION_ACTIONS, ProjectGeneration
+    from .project_art import ACTIONS as ART_PREVIEWS, ART_ACTIONS, preview as art_preview
 
     from .search_service import TRIAL_OWNER
     from .research_qualification import TRIAL_OWNER as RESEARCH_TRIAL_OWNER
@@ -130,6 +131,21 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
                     return {"job": None, "items": []}
                 raise Rejected("code_unavailable", 503)
             return scheduler.code.handle(owner, operation, data)
+        if operation in ART_ACTIONS:
+            if scheduler.art_service is None:
+                raise Rejected("art_unavailable", 503)
+            return scheduler.art_service.handle(owner, operation, data)
+        if operation in ART_PREVIEWS:
+            result = art_preview(projects, owner, operation, data, policy=scheduler.dispatch.policy_revision)
+            if operation == "art-options":
+                result["reference_upload"] = bool(scheduler.art_references and scheduler.art_service
+                                                  and scheduler.art_service.available(likeness=True))
+                result["generation"] = scheduler.art_service.available() if scheduler.art_service else None
+                result["generation_state"] = ("ready" if result["generation"] else
+                                              "awaiting_qualification" if scheduler.art_service else "not_configured")
+                result["head_swap"] = bool(scheduler.art_references and scheduler.art_service
+                                           and scheduler.art_service.available(swap=True))
+            return result
         if operation in HANDOUT_ACTIONS:
             return handouts.handle(owner, operation, data, scheduler.dispatch.policy_revision)
         with scheduler.enrollment.lock, scheduler.jobs.transaction(write=False) as db:
@@ -169,7 +185,14 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
         if project_action:
             if operation in GENERATION_ACTIONS:
                 return generation.handle(owner, operation, data, policy)
-            return projects.handle(owner, operation, data, policy)
+            result = projects.handle(owner, operation, data, policy)
+            if operation == "delete":
+                with scheduler.enrollment.lock:
+                    if scheduler.art_references is not None:
+                        scheduler.art_references.discard_project(data["project"])
+                    if scheduler.art_media is not None:
+                        scheduler.art_media.discard(project=data["project"])
+            return result
         if action == "history":
             return store.history(owner, policy, data["before"])
         if action == "conversation":
@@ -200,7 +223,13 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
                             data["alias"], data["prompt"], data["inventory"], inventory_context=context,
                             browser=True, rehearsal=rehearsal)
 
-    return protected_handler("/v1/chat", secret, REQUEST_LIMIT, action_result)
+    def upload_reference(project, receive):
+        staging = scheduler.art_references
+        if projects is None or staging is None:
+            raise Rejected("art_unavailable", 503)
+        return staging.stage(owner, identifier(project), receive())
+
+    return protected_handler("/v1/chat", secret, REQUEST_LIMIT, action_result, upload_reference=upload_reference)
 
 
 def operations_handler(scheduler, secret):
@@ -215,36 +244,58 @@ def operations_handler(scheduler, secret):
     return protected_handler("/v1/operations", secret, FRAME_LIMIT, action_result)
 
 
-def protected_handler(route, secret, bound, action_result):
+def protected_handler(route, secret, bound, action_result, *, upload_reference=None):
     from hmac import compare_digest
     import re
+    import time
 
+    from .chat_bridge import ART_MEDIA_ACTIONS, REFERENCE_LIMIT
     from .heartbeat import read_request, reply
     from .wire import read_exact
 
     expected = "Bearer " + secret.hex()
 
     def handle(connection, _peer, deadline):
+        reference = False
         try:
             method, target, headers, remainder = read_request(connection, deadline)
-            if method != "POST" or target != route:
+            reference = upload_reference is not None and target == route + "/reference"
+            if method != "POST" or (target != route and not reference):
                 raise Rejected("route", 404)
             auth = headers.get_all("Authorization", [])
             if len(auth) != 1 or not compare_digest(auth[0], expected):
                 raise Rejected("identity", 403)
             sizes = headers.get_all("Content-Length", [])
+            content_type = "application/octet-stream" if reference else "application/json"
             if (len(sizes) != 1 or not re.fullmatch(r"[0-9]{1,8}", sizes[0])
                     or "Transfer-Encoding" in headers
-                    or headers.get_all("Content-Type", []) != ["application/json"]):
+                    or headers.get_all("Content-Type", []) != [content_type]):
                 raise Rejected("framing")
             size = int(sizes[0])
-            if size > bound:
+            if size > (REFERENCE_LIMIT if reference else bound):
                 raise Rejected("size", 413)
+            if reference:
+                projects = headers.get_all("X-Art-Project", [])
+                if len(projects) != 1 or not re.fullmatch(r"[a-f0-9]{32}", projects[0]) or size < 1:
+                    raise Rejected("invalid")
+                result = upload_reference(projects[0], lambda: read_exact(connection, remainder, size, deadline))
+                reply(connection, time.monotonic() + 2, 200, result)
+                return
             request = json_object(read_exact(connection, remainder, size, deadline))
             if request.keys() != {"action", "data"} or not isinstance(request["data"], dict):
                 raise Rejected("invalid")
-            reply(connection, deadline, 200, action_result(request["action"], request["data"]))
+            if route == "/v1/chat" and request["action"] in ART_MEDIA_ACTIONS:
+                deadline = time.monotonic() + 30
+            elif route == "/v1/chat" and request["action"] == "project-art-illustrate":
+                deadline = time.monotonic() + 15
+            result = action_result(request["action"], request["data"])
+            if route == "/v1/chat" and request["action"] in ART_MEDIA_ACTIONS:
+                reply(connection, deadline, 200, binary_png=result)
+            else:
+                reply(connection, deadline, 200, result)
         except Rejected as error:
+            if reference:
+                deadline = time.monotonic() + 2
             reply(connection, deadline, error.status, {"reason": error.reason})
         except (ValueError, RecursionError):
             reply(connection, deadline, 400, {"reason": "invalid"})

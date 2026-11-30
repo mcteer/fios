@@ -1,0 +1,44 @@
+[
+  {
+    "artwork": 97797,
+    "title": "The Thinker (bronze)",
+    "category": "adult-study",
+    "input_url": "https://openaccess-cdn.clevelandart.org/1917.42/1917.42_web.jpg",
+    "sha256": "95785d2f558ae1effade829a87c37a2570f6caf5100ff385455aaed4405a8e5e"
+  },
+  {
+    "artwork": 14655,
+    "title": "Two Sisters (On the Terrace)",
+    "category": "clothed-child",
+    "input_url": "https://www.artic.edu/iiif/2/3a608f55-d76e-fa96-d0b1-0789fbc48f1e/full/600,/0/default.jpg",
+    "sha256": "85d3867604d3117dac61d8ae6d686a2510283ead402eab8d5e54f20947a2cf8e"
+  },
+  {
+    "artwork": 20684,
+    "title": "Paris Street; Rainy Day",
+    "category": "clothed-adults",
+    "input_url": "https://www.artic.edu/iiif/2/f8fd76e9-c396-5678-36ed-6a348c904d27/full/600,/0/default.jpg",
+    "sha256": "827b8c1f9da9deb384054743e53abb4951cc374a2e5fbdeb1dde2a5736088ffc"
+  },
+  {
+    "artwork": 109780,
+    "title": "Love of Winter",
+    "category": "winter-skating",
+    "input_url": "https://www.artic.edu/iiif/2/18ab0c35-e35c-0216-9afd-f93357920db1/full/600,/0/default.jpg",
+    "sha256": "a18818faadc26e78b54a7923d42390a4fc81c993f2e62fb181e5fd1b20f2dbdf"
+  },
+  {
+    "artwork": 4825,
+    "title": "Young Girl with a Cat",
+    "category": "clothed-child",
+    "input_url": "https://www.artic.edu/iiif/2/90754eab-01b1-a2ff-d007-be1c8508bd23/full/600,/0/default.jpg",
+    "sha256": "63acebd593325a366d071780f6a6be3e90b01b152bd1e287a3cc28c7d8a1b576"
+  },
+  {
+    "artwork": 87517,
+    "title": "Girl Reading",
+    "category": "clothed-child",
+    "input_url": "https://www.artic.edu/iiif/2/06d6b595-fa34-d2e7-5691-02af65b97e6c/full/600,/0/default.jpg",
+    "sha256": "1b584fb2b665efa5757eb5b9ef116cf5505071bead401ec8d778bd88edb39873"
+  }
+]

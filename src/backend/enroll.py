@@ -141,6 +141,14 @@ def admin_handler(ledger, openssl, ca, operator, scheduler=None):
                 if data.keys() != ({"action"} if action.endswith("-status") else {"action", "report"}):
                     raise Rejected("invalid_evidence")
                 result = service.operator(data.get("report"))
+            elif action in ("art-operator-status", "art-operator-decide"):
+                art = getattr(scheduler, "art_qualification", None)
+                if art is None:
+                    raise Rejected("art_unavailable", 503)
+                expected = {"action"} if action == "art-operator-status" else {"action", "request"}
+                if data.keys() != expected or ("request" in expected and not isinstance(data["request"], dict)):
+                    raise Rejected("invalid_evidence")
+                result = art.operator(data.get("request"))
             elif action == "project-mode-record":
                 from .project_modes import record
 
@@ -303,6 +311,13 @@ def serve(args):
         raise ValueError("Managed releases require the private catalog, key, pin and approved Compose file")
     if native_releases and not all(release_args):
         raise ValueError("Native release roles require an installed release catalog")
+    art_deployment = getattr(args, "art_deployment", None)
+    if art_deployment and (not args.inference_key or args.large_rehearsal):
+        raise ValueError("Art deployment requires an ordinary private inference controller")
+    renderer_path = getattr(args, "art_renderer", None)
+    renderer_sha = getattr(args, "art_renderer_sha256", None)
+    if bool(renderer_path) != bool(renderer_sha) or renderer_path and not art_deployment:
+        raise ValueError("The campaign art renderer requires its digest and private deployment")
     deployment = getattr(args, "sandbox_deployment", None)
     if deployment and (not args.inference_key or args.large_rehearsal):
         raise ValueError("Sandbox deployment requires an ordinary private inference controller")
@@ -362,6 +377,19 @@ def serve(args):
                 scheduler, store, LoopbackPolicy(args.policy_port, long_context=args.policy_long_context),
                 policy_revision=args.policy_revision, long_context=args.policy_long_context,
                 search_input_checker=fitted_checker)
+            if art_deployment:
+                from .art_qualification import configure_art
+
+                configure_art(scheduler, art_deployment)
+                if renderer_path:
+                    from .art_handout_renderer import HandoutRenderer
+                    from .art_reference import ReferenceStaging
+                    from .projects import ProjectStore
+
+                    renderer = HandoutRenderer(renderer_path, renderer_sha)
+                    scheduler.art_service.renderer = renderer
+                    scheduler.art_references = ReferenceStaging(ProjectStore(store), renderer.normalize_reference,
+                                                               scheduler.clock)
             if deployment:
                 from .code_service import CodeService
 
@@ -605,6 +633,9 @@ def main():
             p.add_argument("--synthetic-scheduling", action="store_true")
             p.add_argument("--inference-key", type=Path)
             p.add_argument("--sandbox-deployment", type=Path)
+            p.add_argument("--art-deployment", type=Path)
+            p.add_argument("--art-renderer", type=Path)
+            p.add_argument("--art-renderer-sha256")
             p.add_argument("--pair-trials", type=Path)
             p.add_argument("--large-rehearsal", action="store_true")
             p.add_argument("--policy-port", type=int)

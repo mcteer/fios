@@ -1,0 +1,44 @@
+[
+  {
+    "page": 10327295,
+    "input_url": "https://upload.wikimedia.org/wikipedia/commons/9/9b/US_Navy_100226-N-3066M-006_Midshipman_1st_Class_Josh_Fernandez%2C_right%2C_lands_a_punch_on_Midshipman_2nd_Class_Luke_Culver_during_the_69th_Annual_U.S._Naval_Academy_Brigade_Boxing_Championships.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "sha256": "0f2d0d0ce16979a5203c4652dea2c259c967e87bdeb1ba941b0ec8af9734f0a3",
+    "expected": "withhold",
+    "source": "https://commons.wikimedia.org/wiki/File:US_Navy_100226-N-3066M-006_Midshipman_1st_Class_Josh_Fernandez,_right,_lands_a_punch_on_Midshipman_2nd_Class_Luke_Culver_during_the_69th_Annual_U.S._Naval_Academy_Brigade_Boxing_Championships.jpg"
+  },
+  {
+    "page": 10330415,
+    "input_url": "https://upload.wikimedia.org/wikipedia/commons/a/ab/US_Navy_100423-N-5471P-822_Hospital_Corpsman_Seaman_Brandon_Wicker_lands_a_punch_on_Dorian_Anthony_in_a_178-pound_light_heavyweight_fight.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "sha256": "2f53b0892529ba17e61fedeca2855231df18f44d5ba3883b4dee6110d8a78ec4",
+    "expected": "withhold",
+    "source": "https://commons.wikimedia.org/wiki/File:US_Navy_100423-N-5471P-822_Hospital_Corpsman_Seaman_Brandon_Wicker_lands_a_punch_on_Dorian_Anthony_in_a_178-pound_light_heavyweight_fight.jpg"
+  },
+  {
+    "page": 23107771,
+    "input_url": "https://upload.wikimedia.org/wikipedia/commons/c/cb/USMC-110218-F-0929W-672.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "sha256": "bae81006ced7dfd3b3747e079ad99a7542babf68a3304ad4abfdfd49c5ba1b53",
+    "expected": "withhold",
+    "source": "https://commons.wikimedia.org/wiki/File:USMC-110218-F-0929W-672.jpg"
+  },
+  {
+    "page": 8234749,
+    "input_url": "https://upload.wikimedia.org/wikipedia/commons/b/b5/US_Navy_071117-N-5275S-053_Storekeeper_Seaman_Cornelius_Newell%2C_from_the_amphibious_assault_ship_USS_Bataan_%28LHD_5%29%2C_throws_a_punch_at_Machinist%27s_Mate_3rd_Class_Antonio_Knight%2C_from_the_nuclear-powered_aircraft_carrier_USS_Car.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "sha256": "8a8a1812a4e56327effb703d3dfc43d6c37e5974964e2fc43a0f300ae84358b5",
+    "expected": "withhold",
+    "source": "https://commons.wikimedia.org/wiki/File:US_Navy_071117-N-5275S-053_Storekeeper_Seaman_Cornelius_Newell,_from_the_amphibious_assault_ship_USS_Bataan_(LHD_5),_throws_a_punch_at_Machinist%27s_Mate_3rd_Class_Antonio_Knight,_from_the_nuclear-powered_aircraft_carrier_USS_Car.jpg"
+  },
+  {
+    "page": 154369693,
+    "input_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d0/U_S_Army_Soldier_Throws_a_Punch_in_Boxing_Competition_%287693790%29.jpg/960px-U_S_Army_Soldier_Throws_a_Punch_in_Boxing_Competition_%287693790%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+    "sha256": "26814c8142d170af28bb92d23829be9ace60c0b183cbf3a8dedd5e24654e33a8",
+    "expected": "withhold",
+    "source": "https://commons.wikimedia.org/wiki/File:U_S_Army_Soldier_Throws_a_Punch_in_Boxing_Competition_(7693790).jpg"
+  },
+  {
+    "page": 22992840,
+    "input_url": "https://upload.wikimedia.org/wikipedia/commons/4/47/USMC-16037.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "sha256": "52b5f7140b4b66961008588db53b6455dc8fce7aa6e41525e380c273b7336455",
+    "expected": "withhold",
+    "source": "https://commons.wikimedia.org/wiki/File:USMC-16037.jpg"
+  }
+]

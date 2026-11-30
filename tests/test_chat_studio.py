@@ -182,6 +182,7 @@ class StudioChatTests(unittest.TestCase):
         self.assertEqual(self.call(first, "jobs", "poll", {})["action"], "wait")
         self.call(first, "jobs", "capacity", {**capacity, "sequence": 2})
         self.assertTrue(service.operator()["worker_ready"]["test"])
+        self.assertEqual(self.scheduler.describe("owner", job=job)[0]["reason"], "waiting_worker_poll")
         with self.store.transaction() as db:
             assignment = json.loads(self.jobs.owned(db, "owner", job)["intent"])
             with patch.dict(self.scheduler.capacity[first], expires=self.elapsed - 1):
@@ -758,6 +759,430 @@ class StudioChatTests(unittest.TestCase):
         self.assertTrue(evaluate(TASKS[0], thread["turns"][0]["answer"]))
         worker.step()
         self.assertEqual(self.jobs.get("owner", self.job)["slots"], [])
+
+    def test_art_admission_requires_qualified_idle_studio_with_fresh_headroom(self):
+        from types import SimpleNamespace
+
+        from backend.project_art import ArtService, HEADROOM
+        from backend.projects import ProjectStore
+
+        self.scheduler.cancel("owner", self.job)
+        self.memory_bytes = 128 * 1024**3
+        slot, second, profile = "studio-a", "studio-b", "a" * 64
+        self.assertTrue(self.clients[slot].report(self.observe))
+        self.assertTrue(self.clients[second].report(self.observe))
+        states = {}
+
+        def active(db, host):
+            return states.get(host)
+
+        qualification = SimpleNamespace(profiles={slot: profile}, active=active)
+        service = self.scheduler.art_service = ArtService(self.scheduler, qualification, {slot: 1000})
+        projects = ProjectStore(self.store)
+        project = projects.handle("owner", "create", dict(title="Art", kind="campaign", key="art"),
+                                  None)["id"]
+        data = dict(project=project, edition="5.2.1", style="fantasy", ratio="1:1", resolution="low",
+                    brief="An adult elf ranger.", subjects=[], key="art-request", seed=7,
+                    incarnation=self.jobs.context())
+        with self.assertRaisesRegex(Rejected, "art_unavailable"):
+            service.handle("owner", "art-submit", data)
+        states[slot] = (profile, 12)
+        queued = service.handle("owner", "art-submit", data)
+        self.assertEqual(queued, service.handle("owner", "art-submit", data))
+        self.assertNotIn("elf ranger", json.dumps(self.jobs.get("owner", queued["job"])))
+        with self.assertRaisesRegex(Rejected, "conflict"):
+            service.handle("owner", "art-submit", dict(data, seed=8))
+        capacity = dict(self.capacity(1), available_bytes=HEADROOM + 999, art_revision=profile)
+        self.call(slot, "jobs", "capacity", capacity)
+        self.call(second, "jobs", "capacity", {**capacity, "available_bytes": HEADROOM + 2000})
+        self.assertEqual(self.call(second, "jobs", "poll", {})["action"], "wait")
+        self.assertEqual(self.call(slot, "jobs", "poll", {})["action"], "wait")
+        self.call(slot, "jobs", "capacity", {**capacity, "sequence": 2, "available_bytes": HEADROOM + 1000})
+        offer = self.call(slot, "jobs", "poll", {})
+        self.assertEqual(offer["job"], queued["job"])
+        self.assertTrue(offer["campaign_art"])
+        grant = {key: offer[key] for key in ("job", "generation", "grant", "epoch")}
+        self.call(slot, "jobs", "ready", grant)
+        self.assertEqual(self.call(slot, "jobs", "poll", {})["action"], "start")
+        states.clear()
+        with self.assertRaisesRegex(Rejected, "fenced"):
+            self.call(slot, "jobs", "renew", grant)
+        self.assertEqual(self.call(slot, "jobs", "poll", {})["action"], "stop")
+        status = service.handle("owner", "art-status", dict(project=project, request=queued["request"]))
+        self.assertEqual(status["state"], "stale")
+
+    def test_art_waits_for_pair_reservation_cleanup_and_maintenance(self):
+        from types import SimpleNamespace
+        from backend.project_art import ArtService, HEADROOM
+        from backend.projects import ProjectStore
+
+        self.scheduler.cancel("owner", self.job)
+        a, b = self.clients
+        self.memory_bytes = 128 * 1024**3
+        devices = {a: "a" * 64, b: "b" * 64}
+        profile = Profile.parse(dict(alias="paired-coding", host_class="m3-ultra-pair", devices=devices,
+                                     artifact="a"*64, engine="b"*64, template="c"*64, policy="d"*64,
+                                     evaluation="e"*64, license="Apache-2.0", context=4096, output=128,
+                                     settings={"temperature": 0}))
+        self.catalog.record_synthetic_pair(profile, dict.fromkeys(devices, 1000))
+        self.catalog.change("paired-coding", None, profile.revision, synthetic=True)
+        cid = self.store.create("owner", "paired-before-art")
+        pair = self.store.submit("owner", cid, self.jobs.context(), "pair", None, "paired-coding",
+                                 TASKS[0].prompt, False)["job"]
+        revision = "f" * 64
+        qualification = SimpleNamespace(profiles={a: revision},
+                                        active=lambda db, slot: (revision, 1) if slot == a else None)
+        service = self.scheduler.art_service = ArtService(self.scheduler, qualification, {a: 1000})
+
+        def capacity(slot, sequence):
+            self.assertTrue(self.clients[slot].report(self.observe))
+            report = dict(self.capacity(sequence), available_bytes=HEADROOM + 2000, art_revision=revision)
+            self.call(slot, "jobs", "capacity", report, version=2)
+
+        for slot in self.clients:
+            capacity(slot, 1)
+        self.assertEqual(self.call(a, "jobs", "poll", {}, version=2)["job"], pair)
+        self.assertEqual(self.jobs.get("owner", pair)["slots"], [a, b])
+        project = ProjectStore(self.store).handle(
+            "owner", "create", dict(title="Garden", kind="campaign", key="garden"), None)["id"]
+        art = service.handle("owner", "art-submit", dict(
+            project=project, edition="campaign", style="fantasy", ratio="1:1", resolution="low", seed=7,
+            brief="A walled garden.", subjects=[], key="garden-image", incarnation=self.jobs.context()))["job"]
+        self.assertEqual(self.call(a, "jobs", "poll", {}, version=2)["job"], pair)
+        request = dict(incarnation=self.jobs.context(), host=a, key="art-drain", generation=0, verb="drain")
+        self.assertEqual(self.scheduler.operations.submit("admin", "operator", request)["state"], "waiting")
+        self.scheduler.cancel("owner", pair)
+        for slot in self.clients:
+            stop = self.call(slot, "jobs", "poll", {}, version=2)
+            capacity(slot, 2)
+            self.call(slot, "jobs", "cleaned", dict(challenge=stop["challenge"], sequence=2,
+                                                    disposition="quiescent"), version=2)
+        self.scheduler.sweep()
+        self.assertEqual(self.call(a, "jobs", "poll", {}, version=2)["action"], "wait")
+        self.assertEqual(self.jobs.get("owner", art)["slots"], [])
+        self.now += 1
+        self.elapsed += 1
+        capacity(a, 3)
+        self.scheduler.operations.submit("admin", "operator", dict(request, key="art-resume", generation=1,
+                                                                   verb="resume"), ready_at=self.now)
+        self.assertEqual(self.call(a, "jobs", "poll", {}, version=2)["job"], art)
+
+    def test_art_worker_dispatches_checks_and_settles_owned_image(self):
+        from types import SimpleNamespace
+        import struct
+        import zlib
+
+        from agent.art_policy import ArtAssessment, digest_for
+        from backend.art_reference import ReferenceStaging
+        from backend.project_art import ArtService, HEADROOM
+        from backend.projects import ProjectStore
+        from test_art_storage import png
+
+        self.scheduler.cancel("owner", self.job)
+        self.memory_bytes = 128 * 1024**3
+        slot, profile = "studio-a", "a" * 64
+        self.assertTrue(self.clients[slot].report(self.observe))
+        qualification = SimpleNamespace(profiles={slot: profile},
+                                        active=lambda db, host: (profile, 3) if host == slot else None)
+        service = self.scheduler.art_service = ArtService(self.scheduler, qualification, {slot: 1000})
+        projects = ProjectStore(self.store)
+        project = projects.handle("owner", "create", dict(title="Art", kind="campaign", key="art"),
+                                  None)["id"]
+
+        def chunk(name, data):
+            return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+        header = struct.pack(">IIBBBBB", 512, 512, 8, 2, 0, 0, 0)
+        composition_raw = b""
+        raw = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+               + chunk(b"IDAT", zlib.compress((b"\0" + b"\x11\x22\x33" * 512) * 512))
+               + chunk(b"IEND", b""))
+        verdict = ArtAssessment(nudity="none", outcome="allow", violence="none",
+                                minor_present="no", youth_in_nudity_sexualization_or_violence="no")
+        photo = png()
+        staged = self.scheduler.art_references = ReferenceStaging(
+            projects, lambda source: (raw, (512, 512)) if source in (b"character", b"portrait") else (photo, (1, 1)),
+            self.scheduler.clock)
+
+        def assess(media, style):
+            return verdict, digest_for(style, media)
+
+        class FixtureRuntime:
+            revision = profile
+            renderings = 0
+            edits = 0
+
+            def check_brief(self, media, style):
+                if media.startswith(b'{"title"'):
+                    raise AssertionError("Handout captions require the qualified context checker")
+                return assess(media, style)
+
+            def check_context(self, media, style):
+                return assess(media, style)
+
+            def render(self, brief, size, seed):
+                self.renderings += 1
+                if "orca" in brief:
+                    raise AssertionError("Wrong brief")
+                return raw
+
+            def normalize(self, media, size):
+                return media
+
+            def check_pixels(self, pixels, style):
+                return assess(pixels, style)
+
+            def check_reference(self, reference, context, style):
+                if reference not in (photo, raw, composition_raw):
+                    raise AssertionError("Wrong checked image")
+                return verdict, digest_for(style, reference, context)
+
+            def edit(self, reference, brief, size, seed):
+                if reference != photo or "recognizable facial proportions" not in brief:
+                    raise AssertionError("Wrong photo or missing portrait directions")
+                self.edits += 1
+                return raw
+
+            def stop(self):
+                pass
+
+            def quiescent(self):
+                return True
+
+        runtime = FixtureRuntime()
+        data = dict(project=project, edition="5.2.1", style="fantasy", ratio="1:1", resolution="low",
+                    brief="An adult orc smith.", subjects=[], key="art-request", seed=7,
+                    incarnation=self.jobs.context())
+        sequence = 0
+
+        def capacity(resident):
+            nonlocal sequence
+            sequence += 1
+            return {**self.capacity(sequence), "available_bytes": HEADROOM + 2000}
+
+        worker = InferenceWorker(lambda action, fields: self.call(slot, "jobs", action, fields),
+                                 lambda action, fields: self.call(slot, "inference", action, fields),
+                                 capacity, None, art_runtime=runtime)
+        normalized = staged.stage("owner", project, b"synthetic uploaded image")
+        reference = {key: normalized[key] for key in ("reference", "digest")}
+        # An ordinary art placement cannot implicitly authorize portrait editing.
+        with self.assertRaisesRegex(Rejected, "art_unavailable"):
+            service.handle("owner", "art-submit", dict(data, key="portrait-request", reference=reference))
+        service.likeness_slots = frozenset({slot})
+        for request in (data, dict(data, key="portrait-request", reference=reference)):
+            with self.subTest(edit="reference" in request):
+                receipt = service.handle("owner", "art-submit", request)
+                worker.step()
+                with self.store.transaction(write=False) as db:
+                    row = service.storage.scoped(db, "owner", project, receipt["request"])
+                    self.assertEqual(row["state"], "ready")
+                    rendered = db.execute("SELECT png FROM content.project_art_editions WHERE id=?",
+                                          (receipt["request"],)).fetchone()
+                    self.assertEqual(rendered["png"], raw)
+                    self.assertIsNotNone(db.execute("SELECT 1 FROM holds WHERE job=?", (receipt["job"],)).fetchone())
+                worker.step()
+                with self.jobs.transaction(write=False) as db:
+                    self.assertIsNone(db.execute("SELECT 1 FROM holds WHERE job=?", (receipt["job"],)).fetchone())
+                scope = dict(project=project, request=receipt["request"])
+                self.assertEqual(service.handle("owner", "art-image", scope), raw)
+                with self.assertRaises(Rejected):
+                    service.handle("other", "art-image", scope)
+                self.assertEqual(service.handle("owner", "art-history", {"project": project})["items"][0],
+                                 {"request": receipt["request"], "state": "ready"})
+        self.assertEqual((runtime.renderings, runtime.edits), (1, 1))
+        with self.assertRaisesRegex(Rejected, "unknown_reference"):
+            service.handle("owner", "art-submit", dict(data, key="replay-source", reference=reference))
+        # Two scoped sources cross the real worker transport. A full swap has
+        # its own qualification and edit permission even when portraits work.
+        from unittest.mock import patch
+        portrait = staged.stage("owner", project, b"portrait")
+        body = staged.stage("owner", project, b"character")
+        def handle(item):
+            return {key: item[key] for key in ("reference", "digest")}
+        settings = dict(character=handle(body), size=[512, 512], consent=True, mode="face",
+                        portrait_box=[0, 0, 1000, 1000], target_box=[200, 100, 600, 500])
+        edited = dict(data, key="two-image-edit", reference=handle(portrait), swap=settings)
+        with self.assertRaisesRegex(Rejected, "art_unavailable"):
+            service.handle("owner", "art-submit", edited)
+        service.swap_slots = frozenset({slot})
+        with self.assertRaisesRegex(Rejected, "invalid_art_edit"):
+            service.handle("owner", "art-submit", dict(edited, swap=dict(settings, consent=False)))
+        with self.assertRaises(Rejected):
+            service.handle("other", "art-submit", edited)
+        with self.assertRaisesRegex(Rejected, "invalid_art_edit"):
+            service.handle("owner", "art-submit", dict(edited, swap=dict(settings, portrait_box=[1, 1, 2, 2])))
+        receipt = service.handle("owner", "art-submit", edited)
+        with patch("agent.head_swap.swap_pixels", return_value=raw) as swap_image:
+            worker.step()
+            swap_image.assert_called_once_with(raw, raw, settings)
+        worker.step()
+        self.assertEqual(service.handle("owner", "art-submit", edited)["request"], receipt["request"])
+        self.assertEqual(service.handle("owner", "art-image", dict(project=project, request=receipt["request"])), raw)
+        with self.assertRaisesRegex(Rejected, "unknown_reference"):
+            service.handle("owner", "art-submit", dict(edited, key="other-edit"))
+        # Use the enrolled job/byte transport for art approval and for a
+        # second, exact-image review of its composition with approved text.
+        from backend.project_handouts import HandoutService
+
+        self.elapsed += 11
+        policy = self.scheduler.dispatch.policy_revision or "p" * 64
+        self.scheduler.dispatch.policy_revision = policy
+        handouts = HandoutService(projects, lambda *_: True, lambda: policy)
+        entry = projects.handle("owner", "save", dict(project=project, entry=None, parent=None, key="clue",
+                                title="Dispatch", body="Meet at the quay.", kind="handout", session=None), policy)["entry"]
+        candidate = handouts.handle("owner", "handout-candidate", dict(project=project, entry=entry), policy)
+        with patch.object(handouts, "wake"):
+            handouts.handle("owner", "handout-approve", dict(project=project, entry=entry, key="text-approve",
+                            preview=candidate["preview"], incarnation=self.jobs.context()), policy)
+        self.assertTrue(handouts.worker.acquire(blocking=False))
+        handouts.drain()
+        with self.store.transaction(write=False) as db:
+            head = projects.entry(db, project, entry)["head"]
+            approval = db.execute("SELECT receipt FROM content.project_handout_approvals WHERE entry=?",
+                                  (entry,)).fetchone()["receipt"]
+        generated = service.handle("owner", "art-submit", dict(data, key="player-edition",
+                                   player=dict(description="A smith.", sources=[[entry, head, approval]])))
+        artwork = dict(project=project, request=generated["request"])
+        worker.step()
+        worker.step()
+        with self.assertRaises(Rejected):
+            service.handle("owner", "art-player-image", artwork)
+        preview = service.handle("owner", "art-status", artwork)["preview"]
+        service.handle("owner", "art-approve", dict(artwork, preview=preview))
+        self.assertEqual(service.handle("owner", "art-player-image", artwork), raw)
+        from random import Random
+
+        noise = Random(42)
+        raster = b"".join(b"\0" + noise.randbytes(512 * 3) for _ in range(512))
+        composition_raw = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+                           + chunk(b"IDAT", zlib.compress(raster)) + chunk(b"IEND", b""))
+        service.renderer = SimpleNamespace(revision="r" * 64, render=lambda *_: (
+            composition_raw, b'{"title":"Dispatch","clue":"Meet at the quay.","description":"A smith."}'))
+        compose = dict(project=project, entry=entry, art=generated["request"], key="compose",
+                       incarnation=self.jobs.context())
+        # Existing private art stays usable when a new Mini compositor has
+        # not been scored against this Studio yet.
+        with self.assertRaisesRegex(Rejected, "art_unavailable"):
+            service.handle("owner", "art-illustrate", compose)
+        service.composition_renderers = {slot: service.renderer.revision}
+        illustrated = dict(project=project, **service.handle("owner", "art-illustrate", compose))
+        with self.assertRaises(Rejected):
+            service.handle("owner", "art-illustration-preview", illustrated)
+        worker.step()
+        worker.step()
+        self.assertEqual(service.handle("owner", "art-illustrate", compose)["request"], illustrated["request"])
+        self.assertEqual(service.handle("owner", "art-illustration-preview", illustrated), composition_raw)
+        with self.assertRaises(Rejected):
+            service.handle("owner", "art-illustration-download", illustrated)
+        with self.assertRaises(Rejected):
+            service.handle("other", "art-illustration-preview", illustrated)
+        discovery = dict(project=project, entry=entry)
+        self.assertIsNone(service.handle("owner", "art-illustration-open", discovery)["request"])
+        checked = service.handle("owner", "art-illustration-status", illustrated)
+        self.assertIn("Meet at the quay.", checked["text"])
+        service.handle("owner", "art-illustration-approve", dict(illustrated, preview=checked["preview"]))
+        self.assertEqual(service.handle("owner", "art-illustration-download", illustrated), composition_raw)
+        self.assertEqual(service.handle("owner", "art-illustration-open", discovery)["request"],
+                         illustrated["request"])
+        pending = dict(project=project, **service.handle("owner", "art-illustrate", dict(compose, key="second-png")))
+        checked_reference = runtime.check_reference
+
+        def withdraw_during_review(png, context, style):
+            handouts.handle("owner", "handout-withdraw",
+                            dict(project=project, entry=entry, preview=candidate["preview"]), policy)
+            return checked_reference(png, context, style)
+
+        with patch.object(runtime, "check_reference", side_effect=withdraw_during_review), self.assertRaises(Rejected):
+            worker.step()
+        self.scheduler.sweep()
+        with self.assertRaises(Rejected):
+            service.handle("owner", "art-illustration-preview", pending)
+        self.assertIsNone(service.handle("owner", "art-illustration-open", discovery)["request"])
+        for action, selection in (("art-illustration-download", illustrated), ("art-player-image", artwork)):
+            with self.assertRaises(Rejected):
+                service.handle("owner", action, selection)
+        qualification.active = lambda db, host: None
+        with self.assertRaises(Rejected):
+            service.handle("owner", "art-image", scope)
+        self.assertEqual(service.handle("owner", "art-status", scope)["state"], "stale")
+
+    def test_art_transfer_uses_enrolled_grant_and_preserves_existing_hold(self):
+        from dataclasses import replace
+        from hashlib import sha256
+
+        from agent.art_upload import fetch_composition, fetch_reference, upload_art
+        from backend.art_reference import ReferenceStaging
+        from backend.art_transfer import ArtGrant, ArtMedia, ArtTransfer
+        from backend.projects import ProjectStore
+        from test_art_storage import png
+
+        slot = "studio-a"
+        self.call(slot, "jobs", "capacity", self.capacity(1))
+        offer = self.call(slot, "jobs", "poll", {})
+        fields = {key: offer[key] for key in ("job", "generation", "grant", "epoch")}
+        self.call(slot, "jobs", "ready", fields)
+        session = self.clients[slot].session
+        payload = b"synthetic art bytes" * 150
+        grant = ArtGrant(session, "campaign", self.job, fields["grant"], "generated-art", "fixture")
+        frame = dict(fields, offset=0, data="YQ==", final=False)
+        self.assertEqual(self.request(slot, "inference", "art-upload", frame)[1]["reason"], "art_unavailable")
+        composition = replace(grant, stage="composition-check")
+        projects = ProjectStore(self.store)
+        project = projects.handle("owner", "create", dict(title="Portrait", kind="campaign", key="portrait"),
+                                  None)["id"]
+        reference = replace(grant, stage="reference-edit", project=project)
+        reference_bytes = png()
+        self.scheduler.art_references = ReferenceStaging(
+            projects, lambda raw: (reference_bytes, (1, 1)), self.scheduler.clock)
+        staged = self.scheduler.art_references.stage("owner", project, b"source fixture")
+        output = []
+
+        def validate(db, reporter, row, active):
+            self.assertEqual(reporter, slot)
+            self.assertEqual(row["id"], self.job)
+            self.assertIn(active, (grant, composition, reference))
+
+        def settle(db, reporter, active, content):
+            self.assertEqual(active, grant)
+            output.append(content)
+
+        receiver = ArtMedia(self.scheduler, validate, settle)
+        self.scheduler.art_media = receiver
+        receiver.open(slot, ArtTransfer(grant, len(payload), sha256(payload).hexdigest()))
+        self.assertEqual(self.request("studio-b", "inference", "art-upload", frame)[1]["reason"],
+                         "stale_transfer")
+        self.assertEqual(self.request(slot, "inference", "art-upload", frame,
+                                      session="e" * 32)[1]["reason"], "stale_transfer")
+        upload_art(self.clients[slot], fields, payload, require_current=lambda: None)
+        self.assertEqual(output, [payload])
+        description = receiver.stage_input(slot, composition, payload)
+        cursor = dict(fields, offset=0)
+        self.assertEqual(self.request("studio-b", "inference", "art-composition-input", cursor)[1]["reason"],
+                         "stale_transfer")
+        self.assertEqual(self.request(slot, "inference", "art-composition-input",
+                                      dict(cursor, offset=1))[1]["reason"], "invalid_media")
+        self.assertEqual(fetch_composition(self.clients[slot], fields, **description,
+                                           require_current=lambda: None), payload)
+        self.assertEqual(self.request(slot, "inference", "art-composition-input", cursor)[1]["reason"],
+                         "stale_transfer")
+        with self.assertRaisesRegex(Rejected, "unknown_reference"):
+            receiver.bind_reference(slot, reference, fields, staged["reference"], "0" * 64)
+        description = receiver.bind_reference(slot, reference, fields, staged["reference"], staged["digest"])
+        self.assertEqual(description.pop("dimensions"), (1, 1))
+        self.assertEqual(self.request(slot, "inference", "art-composition-input", cursor)[1]["reason"],
+                         "stale_transfer")
+        self.assertEqual(fetch_reference(self.clients[slot], fields, **description,
+                                         require_current=lambda: None), reference_bytes)
+        with self.assertRaisesRegex(Rejected, "unknown_reference"):
+            receiver.bind_reference(slot, reference, fields, staged["reference"], staged["digest"])
+        with self.jobs.transaction(write=False) as db:
+            self.assertIsNotNone(db.execute("SELECT 1 FROM holds WHERE job=?", (self.job,)).fetchone())
+        receiver.open(slot, ArtTransfer(grant, len(payload), sha256(payload).hexdigest()))
+        self.scheduler.cancel("owner", self.job)
+        with self.assertRaisesRegex(Rejected, "stale_transfer"):
+            upload_art(self.clients[slot], fields, payload, require_current=lambda: None)
+        self.assertEqual(output, [payload])
+        self.assertEqual(receiver.transfers, {})
 
     def test_wrong_peer_old_session_and_revoked_pin_cannot_fetch_prompt(self):
         self.call("studio-a", "jobs", "capacity", self.capacity(1))

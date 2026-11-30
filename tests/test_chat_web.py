@@ -38,6 +38,24 @@ TRIAL_PROFILE = json.loads(os.environ["FIOS_CHAT_TRIAL_PROFILE"]) if os.environ.
 
 
 class StreamDeadlineTests(unittest.TestCase):
+    def test_art_reads_are_bounded_and_do_not_starve_cancellation(self):
+        from threading import BoundedSemaphore
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from backend import core
+
+        handler = object.__new__(core.Handler)
+        media = BoundedSemaphore(2)
+        handler.server = SimpleNamespace(media_slots=media, control_slots=BoundedSemaphore(1), chat=Mock())
+        handler.chat_reply = Mock()
+        media.acquire()
+        media.acquire()
+        handler.chat_result("project-art-image", {})
+        handler.chat_reply.assert_called_once_with(503, {"reason": "busy"})
+        handler.server.chat.call.assert_not_called()
+        handler.chat_result("project-art-stop", {})
+        handler.server.chat.call.assert_called_once_with("project-art-stop", {})
+
     def test_research_stop_uses_reserved_control_slots(self):
         from threading import BoundedSemaphore
         from types import SimpleNamespace
@@ -415,6 +433,166 @@ class ChatWebTests(unittest.TestCase):
         self.assertEqual(post("search-cancel", **data)["state"], "cancelled")
         self.search_release.set()
         self.assertEqual(post("search-status", **data)["state"], "cancelled")
+
+    @unittest.skipUnless(os.environ.get("FIOS_ART_TEST_WEBKIT"), "macOS campaign art WebKit acceptance only")
+    def test_campaign_art_preview_in_webkit(self):
+        from hashlib import sha256
+
+        from backend.art_handout_renderer import HandoutRenderer
+        from backend.art_reference import ReferenceStaging
+        from backend.job_protocol import OWNER
+        from backend.projects import ProjectStore
+
+        store = self.scheduler.dispatch.conversations
+        projects = ProjectStore(store)
+        executable = Path(os.environ["FIOS_ART_TEST_RENDERER"])
+        renderer = HandoutRenderer(executable, sha256(executable.read_bytes()).hexdigest())
+        self.scheduler.art_references = ReferenceStaging(projects, renderer.normalize_reference, self.scheduler.clock)
+        project = projects.handle(
+            OWNER, "create", {"title": "Art preview", "kind": "campaign", "key": "art-browser"},
+            TRIAL_POLICY_REVISION)["id"]
+        for width in (390, 1100):
+            for page in ("projects", "image"):
+                subprocess.run([os.environ["FIOS_ART_TEST_WEBKIT"],
+                                f"http://127.0.0.1:{self.web_port}/{page}#{project}", str(width)],
+                               check=True, timeout=15)
+        from types import SimpleNamespace
+
+        submitted = []
+
+        def art_action(owner, action, data):
+            self.assertEqual(owner, OWNER)
+            if action == "art-submit":
+                submitted.append(data)
+                return {"request": "a" * 32}
+            if action == "art-history":
+                return {"items": [], "before": None}
+            if action == "art-status":
+                return {"state": "failed"}
+            self.fail(f"Unexpected art action {action}")
+
+        self.scheduler.art_service = SimpleNamespace(
+            available=lambda swap=False, likeness=False: None if swap else "b" * 32, handle=art_action)
+        # Navigate without a hash to exercise automatic campaign selection.
+        subprocess.run([os.environ["FIOS_ART_TEST_WEBKIT"],
+                        f"http://127.0.0.1:{self.web_port}/image", "1100"], check=True, timeout=15)
+        self.assertEqual(len(submitted), 1)
+        self.assertEqual((submitted[0]["brief"], submitted[0]["resolution"], submitted[0]["ratio"]),
+                         ("A quiet market under a mountain.", "high", "16:9"))
+        subprocess.run([os.environ["FIOS_ART_TEST_WEBKIT"],
+                        f"http://127.0.0.1:{self.web_port}/projects#{project}", "390"],
+                       check=True, timeout=15)
+
+    def test_campaign_art_reviewed_png_uses_authenticated_binary_bridge(self):
+        from types import SimpleNamespace
+        from test_art_storage import png
+
+        image = png()
+        def lookup(owner, operation, data):
+            from backend.job_protocol import OWNER
+            self.assertEqual(owner, OWNER)
+            self.assertIn(operation, ("art-image", "art-illustration-download"))
+            if data != {"project": "a" * 32, "request": "b" * 32}:
+                raise Rejected("art_not_available", 404)
+            return image
+        self.scheduler.art_service = SimpleNamespace(handle=lookup)
+        _, page_headers, html = self.request("GET", "/projects")
+        self.assertIn("img-src blob:", page_headers["Content-Security-Policy"])
+        token = re.search(rb'name="chat-csrf" content="([0-9a-f]+)"', html)[1].decode()
+        headers = {"Origin": f"http://127.0.0.1:{self.web_port}", "Content-Type": "application/json",
+                   "Cookie": f"fios-chat={token}", "X-Chat-CSRF": token}
+        data = dict(project="a" * 32, request="b" * 32)
+        path = "/api/v1/chat/project-art-image"
+        self.assertEqual(self.request("POST", path, data)[0], 403)
+        status, response, actual = self.request("POST", path, data, headers)
+        self.assertEqual((status, response["Content-Type"], actual), (200, "image/png", image))
+        self.assertEqual((response["Cache-Control"], response["X-Content-Type-Options"]), ("no-store", "nosniff"))
+        self.assertEqual(self.request("POST", path, dict(data, request="c" * 32), headers)[0], 404)
+        download = "/api/v1/chat/project-art-illustration-download"
+        status, response, actual = self.request("POST", download, data, headers)
+        self.assertEqual((status, actual), (200, image))
+        self.assertEqual(response["Content-Disposition"], 'attachment; filename="handout.png"')
+
+    def test_campaign_art_preview_is_scoped_and_has_no_generation_route(self):
+        _, _, html = self.request("GET", "/projects")
+        token = re.search(rb'name="chat-csrf" content="([0-9a-f]+)"', html)[1].decode()
+        headers = {"Origin": f"http://127.0.0.1:{self.web_port}", "Content-Type": "application/json",
+                   "Cookie": f"fios-chat={token}", "X-Chat-CSRF": token}
+
+        def post(action, data):
+            code, _, body = self.request("POST", "/api/v1/chat/project-" + action, data, headers)
+            return code, json.loads(body)
+
+        campaign = post("create", dict(title="Campaign", kind="campaign", key="art-campaign"))[1]["id"]
+        coding = post("create", dict(title="Coding", kind="coding", key="art-coding"))[1]["id"]
+        status, options = post("art-options", dict(project=campaign, edition="5.2.1"))
+        self.assertEqual((status, options["generation"], options["generation_state"]),
+                         (200, None, "not_configured"))
+        self.assertEqual(post("art-options", dict(project=coding, edition="5.2.1"))[0], 404)
+        self.assertEqual(post("art-options", dict(project="a" * 32, edition="5.2.1"))[0], 404)
+        data = dict(project=campaign, edition="5.2.1", style="fantasy", ratio="3:4",
+                    brief="A clothed child reads a book in a library.",
+                    subjects=[dict(name="Reader", species="shadar-kai", lineage="", palette="")])
+        code, preview = post("art-prepare", data)
+        self.assertEqual(code, 200)
+        self.assertIn("pale ash-gray", preview["brief"].lower())
+        self.assertEqual(preview["size"], [768, 1024])
+        code, hi = post("art-prepare", dict(data, resolution="high"))
+        self.assertEqual((code, hi["size"]), (200, [1008, 1344]))
+        self.assertEqual(post("art-prepare", dict(data, resolution="arbitrary"))[0], 400)
+        self.assertNotEqual(post("art-submit", data)[0], 200)
+
+    def test_campaign_art_reference_upload_is_private_and_requires_permission(self):
+        from hashlib import sha256
+
+        from backend.art_reference import ReferenceStaging
+        from backend.job_protocol import OWNER
+        from backend.projects import ProjectStore
+        from test_art_storage import png
+
+        _, _, html = self.request("GET", "/projects")
+        token = re.search(rb'name="chat-csrf" content="([0-9a-f]+)"', html)[1].decode()
+        project = self.bridge.call("project-create", dict(title="Art", kind="campaign", key="photo-project"))["id"]
+        headers = {"Origin": f"http://127.0.0.1:{self.web_port}", "Content-Type": "application/octet-stream",
+                   "Cookie": f"fios-chat={token}", "X-Chat-CSRF": token, "X-Art-Project": project,
+                   "X-Art-Photo-Permission": "confirmed"}
+        route = "/api/v1/chat/project-art-reference"
+        raw = b"fixture photo source"
+
+        def upload(**changes):
+            from http.client import HTTPConnection
+
+            connection = HTTPConnection("127.0.0.1", self.web_port, timeout=3)
+            try:
+                connection.request("POST", route, body=raw, headers=dict(headers, **changes))
+                response = connection.getresponse()
+                return response.status, json.loads(response.read())
+            finally:
+                connection.close()
+
+        self.assertEqual(upload()[0], 503)
+        store = self.scheduler.dispatch.conversations
+        normalized = png()
+        received = []
+
+        def normalize(data):
+            received.append(data)
+            return normalized, (1, 1)
+
+        self.scheduler.art_references = ReferenceStaging(ProjectStore(store), normalize, self.scheduler.clock)
+        self.assertEqual(upload(**{"X-Art-Photo-Permission": "no"})[0], 403)
+        self.assertEqual(upload(**{"X-Chat-CSRF": "f" * 64})[0], 403)
+        self.assertEqual(upload(**{"X-Art-Project": "a" * 32})[0], 404)
+        self.assertEqual(received, [])
+        code, result = upload()
+        self.assertEqual(code, 200)
+        self.assertEqual(received, [raw])
+        self.assertEqual(set(result), {"reference", "digest", "size"})
+        self.assertEqual(result["digest"], sha256(normalized).hexdigest())
+        with store.transaction() as db:
+            photo = self.scheduler.art_references.claim(db, OWNER, project,
+                                                        result["reference"], result["digest"])
+        self.assertEqual(photo.png, normalized)
 
     def test_project_routes_and_handout_download(self):
         # The checker deliberately exceeds the bridge's two-second deadline.

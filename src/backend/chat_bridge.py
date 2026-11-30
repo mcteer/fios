@@ -6,6 +6,9 @@ from pathlib import Path
 
 REQUEST_LIMIT = 112 * 1024
 RESPONSE_LIMIT = 5 * 1024 * 1024
+REFERENCE_LIMIT = 12 * 1024 * 1024
+ART_MEDIA_ACTIONS = frozenset({"project-art-image", "project-art-player-image",
+                               "project-art-illustration-preview", "project-art-illustration-download"})
 
 
 class BridgeError(ValueError):
@@ -29,15 +32,28 @@ class ChatBridge:
         body = json.dumps({"action": action, "data": data}, ensure_ascii=True).encode("ascii")
         if len(body) > REQUEST_LIMIT:
             raise BridgeError("too_large", 413)
-        client = HTTPConnection("127.0.0.1", self.port, timeout=2)
+        png = action in ART_MEDIA_ACTIONS
+        return self._post(self.route, body, {"Content-Type": "application/json"}, 30 if png else 15 if action == "project-art-illustrate" else 2, png=png)
+
+    def upload_reference(self, project, photo):
+        if not isinstance(photo, bytes) or not 1 <= len(photo) <= REFERENCE_LIMIT:
+            raise BridgeError("too_large", 413)
+        return self._post(self.route + "/reference", photo,
+                          {"Content-Type": "application/octet-stream", "X-Art-Project": project}, 15)
+
+    def _post(self, route, body, headers, deadline, *, png=False):
+        client = HTTPConnection("127.0.0.1", self.port, timeout=deadline)
         try:
-            client.request("POST", self.route, body, {
-                "Content-Type": "application/json", "Authorization": "Bearer " + self.token,
-            })
+            client.request("POST", route, body, {**headers, "Authorization": "Bearer " + self.token})
             with client.getresponse() as response:
-                wire = response.read(RESPONSE_LIMIT + 1)
-                if len(wire) > RESPONSE_LIMIT:
+                limit = 8 * 1024**2 if png and response.status == 200 else RESPONSE_LIMIT
+                wire = response.read(limit + 1)
+                if len(wire) > limit:
                     raise BridgeError("unavailable", 503)
+                if png and response.status == 200:
+                    if response.headers.get_all("Content-Type") != ["image/png"]:
+                        raise BridgeError("unavailable", 503)
+                    return wire
                 reply = json.loads(wire)
                 if response.status != 200:
                     raise BridgeError(reply.get("reason", "unavailable"), response.status)

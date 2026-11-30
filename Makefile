@@ -3,13 +3,24 @@ SPECIFY ?= .venv/bin/specify
 export NODE ?= fios-core
 PREVIEW_AGENT := local.fios.preview-telemetry
 
-.PHONY: check test code-review-test code-review-acceptance research-test research-acceptance search-test search-acceptance projects-test operations-test operations-acceptance enrollment-test enrollment-acceptance scheduling-test scheduling-acceptance chat-test chat-acceptance pair-test pair-acceptance moe-test moe-acceptance spec-tools spec-check sample agent dashboard dashboard-stop
+.PHONY: check test campaign-art-test campaign-art-acceptance campaign-art-preview-acceptance code-review-test code-review-acceptance research-test research-acceptance search-test search-acceptance projects-test operations-test operations-acceptance enrollment-test enrollment-acceptance scheduling-test scheduling-acceptance chat-test chat-acceptance pair-test pair-acceptance moe-test moe-acceptance spec-tools spec-check sample agent dashboard dashboard-stop
 check: spec-check test
 	docker compose config --quiet
 
 test:
 	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests -v
 
+campaign-art-test:
+	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests -p 'test_art_*.py' -v
+	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests -p test_image_profiles.py -v
+	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests -p test_chat_web.py -k campaign_art -v
+	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests -p test_chat_studio.py -k art_ -v
+
+campaign-art-acceptance: campaign-art-test campaign-art-preview-acceptance
+
+campaign-art-preview-acceptance:
+	PYTHONPATH=src $(PYTHON) -B tests/macos/verify_art_handout.py
+	$(PYTHON) -B tests/macos/verify_art_browser.py --orbstack
 
 code-review-test:
 	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests -p 'test_code_*.py' -v

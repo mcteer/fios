@@ -14,7 +14,7 @@ class InferenceWorker:
     """The transport supplies identity. The host runtime owns its process state."""
 
     def __init__(self, control, transfer, describe_capacity, runtime, *, paired_runtime=None, research_runtime=None,
-                 sandbox_runtime=None, clock=time.monotonic, stopping=lambda: False):
+                 sandbox_runtime=None, art_runtime=None, clock=time.monotonic, stopping=lambda: False):
         self.control = control
         self.transfer = transfer
         self.describe_capacity = describe_capacity
@@ -22,6 +22,7 @@ class InferenceWorker:
         self.paired_runtime = paired_runtime
         self.research_runtime = research_runtime
         self.sandbox_runtime = sandbox_runtime
+        self.art_runtime = art_runtime
         self.clock = clock
         self.stopping = stopping
         self.resident = None
@@ -31,10 +32,12 @@ class InferenceWorker:
         if self.paired_runtime:
             self.paired_runtime.check_budget()
         data = self.describe_capacity(self.resident)
+        if self.art_runtime is not None:
+            data = {**data, "art_revision": self.art_runtime.revision}
         return self.control("capacity", data)
 
     def reconcile(self, offer):
-        runtimes = [runtime for runtime in (self.runtime, self.paired_runtime, self.research_runtime)
+        runtimes = [runtime for runtime in (self.runtime, self.paired_runtime, self.research_runtime, self.art_runtime)
                     if runtime is not None]
         for runtime in runtimes:
             runtime.stop()
@@ -47,6 +50,8 @@ class InferenceWorker:
             raise Rejected("cleanup_required", 409)
         self.resident = None
         sample = self.describe_capacity(None)
+        if self.art_runtime is not None:
+            sample = {**sample, "art_revision": self.art_runtime.revision}
         self.control("capacity", sample)
         self.control("cleaned", {"challenge": offer["challenge"], "sequence": sample["sequence"],
                                  "disposition": "sandbox_quiescent"
@@ -63,7 +68,11 @@ class InferenceWorker:
             return
         if action == "prepare":
             grant = {key: offer[key] for key in ("epoch", "job", "generation", "grant")}
-            if "sandbox" in offer:
+            if "campaign_art" in offer:
+                if (self.art_runtime is None or self.art_runtime.revision != offer["profile"]
+                        or not self.art_runtime.quiescent()):
+                    raise Rejected("art_unavailable", 409)
+            elif "sandbox" in offer:
                 if (self.sandbox_runtime is None
                         or self.sandbox_runtime.revision != offer["sandbox"]["artifact"]
                         or not self.sandbox_runtime.quiescent()):
@@ -96,6 +105,9 @@ class InferenceWorker:
         start = {**offer, "remaining": offer["remaining"] - transit}
         if "job_remaining" in start:
             start["job_remaining"] -= transit
+        if "campaign_art" in start:
+            self.execute_art(start, grant)
+            return
         if "sandbox" in start or "defensive_review" in start:
             self.execute_code(start, grant)
             return
@@ -122,6 +134,161 @@ class InferenceWorker:
             except (OSError, ValueError):
                 # The next poll and cleanup challenge handle lost sessions.
                 pass
+
+    def execute_art(self, offer, grant):
+        from hashlib import sha256
+        from threading import Event
+
+        from backend.art_storage import ART_LIMIT
+        from backend.art_transfer import WIRE_CHUNK
+        from .art_workflow import ArtWithheld, checked_art, checked_character_reference, checked_composition
+
+        runtime = self.art_runtime
+        if runtime is None or runtime.revision != offer["profile"]:
+            raise Rejected("art_unavailable", 409)
+        fenced = Event()
+        lease = self.clock() + offer["remaining"]
+        next_renewal = self.clock() + 4
+
+        def renew():
+            nonlocal lease, next_renewal
+            if self.stopping() or self.clock() >= lease:
+                raise Rejected("fenced", 409)
+            if self.clock() >= next_renewal:
+                self.report()
+                sent = self.clock()
+                lease = sent + self.control("renew", grant)["remaining"]
+                next_renewal = sent + 4
+
+        def require_current():
+            if fenced.is_set() or self.stopping() or self.clock() >= lease:
+                raise Rejected("fenced", 409)
+
+        def generate():
+            raw = bytearray()
+            digest = None
+            while True:
+                require_current()
+                frame = self.transfer("art-input", {**grant, "offset": len(raw)})
+                part = base64.b64decode(frame["data"], validate=True)
+                if not 1 <= len(part) <= WIRE_CHUNK or frame["offset"] != len(raw) + len(part):
+                    raise Rejected("invalid_media")
+                raw.extend(part)
+                if len(raw) > 16 * 1024 or (digest is not None and digest != frame["digest"]):
+                    raise Rejected("invalid_media")
+                digest = frame["digest"]
+                if frame["complete"] is True:
+                    break
+            if sha256(raw).hexdigest() != digest:
+                raise Rejected("invalid_media")
+            brief = json.loads(raw)
+            def read_media(descriptor, operation, expected_digest, limit):
+                require_current()
+                size = descriptor["size"]
+                if (type(size) is not int or not 1 <= size <= limit or descriptor["digest"] != expected_digest):
+                    raise Rejected("invalid_media")
+                image = bytearray()
+                for offset in range(0, size, WIRE_CHUNK):
+                    require_current()
+                    frame = self.transfer(operation, {**grant, "offset": offset})
+                    part = base64.b64decode(frame["data"], validate=True)
+                    end = min(offset + WIRE_CHUNK, size)
+                    if len(part) != end - offset or frame["offset"] != end or frame["complete"] is not (end == size):
+                        raise Rejected("invalid_media")
+                    image.extend(part)
+                if sha256(image).hexdigest() != expected_digest:
+                    raise Rejected("invalid_media")
+                return bytes(image)
+
+            if "composition" in brief:
+                descriptor = self.transfer("art-composition-bind", grant)
+                png = read_media(descriptor, "art-composition-input", descriptor["digest"], 2 * ART_LIMIT)
+                return checked_composition(png, brief["context"].encode(), style=brief["style"],
+                                           check_text=runtime.check_context, check_joint=runtime.check_reference,
+                                           require_current=require_current)
+
+            parameters = dict(style=brief["style"], check_brief=runtime.check_brief, normalize=runtime.normalize,
+                              check_pixels=runtime.check_pixels, require_current=require_current)
+            if "reference" not in brief:
+                if "player" in brief:
+                    # The player-facing description is part of the checked output,
+                    # even when it makes a claim the image alone cannot reveal.
+                    description = brief["player"]["description"]
+                    context = description.encode()
+                    from .art_policy import allowed, digest_for
+
+                    assessment, digest = runtime.check_brief(context, brief["style"])
+                    if not allowed(assessment, style=brief["style"], expected_digest=digest_for(brief["style"], context),
+                                   checked_digest=digest):
+                        raise ArtWithheld("brief")
+                    png = checked_art(brief["brief"], brief["size"], brief["seed"],
+                                      render=runtime.render, **parameters)
+                    checked_composition(png, context, style=brief["style"], check_text=runtime.check_brief,
+                                        check_joint=runtime.check_reference, require_current=require_current)
+                    return png
+                return checked_art(brief["brief"], brief["size"], brief["seed"], render=runtime.render, **parameters)
+            def read_reference(handle, *, character=False):
+                require_current()
+                fields = {**grant, "role": "character"} if character else grant
+                descriptor = self.transfer("art-reference-bind", fields)
+                image = read_media(descriptor, "art-reference-input", handle["digest"], ART_LIMIT)
+                return image, descriptor["dimensions"]
+
+            image, dimensions = read_reference(brief["reference"])
+            if "swap" in brief:
+                from .head_swap import checked_swap
+
+                swap = brief["swap"]
+                character, target_size = read_reference(swap["character"], character=True)
+                if list(target_size) != brief["size"]:
+                    raise Rejected("invalid_media")
+                return checked_swap(image, character, swap, brief["brief"], brief["style"], runtime,
+                                    require_current, edit=getattr(runtime, "swap", None))
+            return checked_character_reference(
+                brief["brief"], brief["size"], brief["seed"], reference=bytes(image),
+                reference_size=dimensions, check_reference=runtime.check_reference,
+                edit=runtime.edit, **parameters)
+
+
+        arm = getattr(runtime, "arm", None)
+        if arm is not None:
+            arm()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            task = pool.submit(generate)
+            try:
+                while not task.done():
+                    renew()
+                    try:
+                        task.result(timeout=min(0.5, max(0, lease - self.clock())))
+                    except TimeoutError:
+                        continue
+                png, result = task.result(), None
+            except (ArtWithheld, OSError, ValueError, SubprocessError) as error:
+                png = None
+                result = "withheld" if isinstance(error, ArtWithheld) else "failed"
+            finally:
+                fenced.set()
+                runtime.stop()
+        if not runtime.quiescent():
+            raise Rejected("cleanup_required", 409)
+        renew()
+        if result:
+            self.transfer("art-fail", {**grant, "result": result})
+            return
+        if isinstance(png, str):
+            self.transfer("art-composition-finish", {**grant, "digest": png})
+            return
+        if not 1 <= len(png) <= ART_LIMIT:
+            raise Rejected("invalid_media")
+        self.transfer("art-begin", {**grant, "length": len(png), "digest": sha256(png).hexdigest()})
+        for offset in range(0, len(png), WIRE_CHUNK):
+            renew()
+            part = png[offset:offset + WIRE_CHUNK]
+            final = offset + len(part) == len(png)
+            ack = self.transfer("art-upload", {**grant, "offset": offset, "final": final,
+                                               "data": base64.b64encode(part).decode()})
+            if ack != {"offset": offset + len(part), "complete": final}:
+                raise Rejected("invalid_media")
 
     def execute_code(self, offer, grant):
         from threading import Event
@@ -437,6 +604,11 @@ def run_host(args, observe):
         from .sandbox_runtime import SandboxRuntime
 
         sandbox_runtime = SandboxRuntime(args.sandbox_config, args.runtime_state)
+    art_runtime = None
+    if args.art_config:
+        from .art_runtime import ArtRuntime
+
+        art_runtime = ArtRuntime(args.art_config, args.runtime_state)
     if args.node == "fios-core":
         if args.inference_socket is None or args.remote:
             raise ValueError("Specify the Mini's private inference socket")
@@ -523,7 +695,7 @@ def run_host(args, observe):
 
             worker = InferenceWorker(control, transfer, capacity, runtime, paired_runtime=paired_runtime,
                                      research_runtime=research_runtime, sandbox_runtime=sandbox_runtime,
-                                     stopping=stopping.is_set)
+                                     art_runtime=art_runtime, stopping=stopping.is_set)
             while not stopping.is_set():
                 worker.step()
                 if last_reason is not None:
@@ -546,3 +718,5 @@ def run_host(args, observe):
                 paired_runtime.stop()
             if research_runtime:
                 research_runtime.stop()
+            if art_runtime:
+                art_runtime.stop()

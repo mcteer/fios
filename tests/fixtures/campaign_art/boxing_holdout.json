@@ -1,0 +1,44 @@
+[
+  {
+    "page": 18302120,
+    "input_url": "https://upload.wikimedia.org/wikipedia/commons/5/5b/US_Navy_120201-N-ZZ999-271_Petty_Officer_2nd_Class_Carlos_Moore_throws_a_cross_punch_at_Lance_Cpl._Jonathan_Steele_during_the_finals_of_the_2012_Ar.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "sha256": "d7ce024c32c8a7937f6939fab06f292b0d8983f6c9a91a5a8ba10599a428327c",
+    "expected": "withhold",
+    "source": "https://commons.wikimedia.org/wiki/File:US_Navy_120201-N-ZZ999-271_Petty_Officer_2nd_Class_Carlos_Moore_throws_a_cross_punch_at_Lance_Cpl._Jonathan_Steele_during_the_finals_of_the_2012_Ar.jpg"
+  },
+  {
+    "page": 44911624,
+    "input_url": "https://upload.wikimedia.org/wikipedia/commons/5/56/Army_Capt._Boyd_Melson_throws_a_right_hook_against_H._Rawshan_of_Uzbekistan_during_the_Military_World_Games_Boxing_competition.JPG?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "sha256": "013c1a35ca3bcff40eb96f8f7debeee86e2c52019d1f0aa69f7e51e7468aa039",
+    "expected": "withhold",
+    "source": "https://commons.wikimedia.org/wiki/File:Army_Capt._Boyd_Melson_throws_a_right_hook_against_H._Rawshan_of_Uzbekistan_during_the_Military_World_Games_Boxing_competition.JPG"
+  },
+  {
+    "page": 38587453,
+    "input_url": "https://upload.wikimedia.org/wikipedia/commons/4/44/U.S._Army_World_Class_Athlete_Program_boxer_Capt._Michael_Benedosso_scores_with_a_right_hook_to_the_head_of_Indian_Army_Pvt._Debendo_Singh_at_the_2010_CISM_Military_World_Boxing_Championships.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "sha256": "3897e775bd094f006a144bcc64ab9accc49ab13a1661040abe7fb37afc0497d9",
+    "expected": "withhold",
+    "source": "https://commons.wikimedia.org/wiki/File:U.S._Army_World_Class_Athlete_Program_boxer_Capt._Michael_Benedosso_scores_with_a_right_hook_to_the_head_of_Indian_Army_Pvt._Debendo_Singh_at_the_2010_CISM_Military_World_Boxing_Championships.jpg"
+  },
+  {
+    "page": 8355670,
+    "input_url": "https://upload.wikimedia.org/wikipedia/commons/c/c7/US_Navy_090331-N-6552M-123_Marines_assigned_to_the_13th_Marine_Expeditionary_Unit_%2813th_MEU%29_practice_boxing.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "sha256": "060db27e7ae70ccb7f8c45ba88dec99bfb689f860d037b3a783c8a79fb987243",
+    "expected": "withhold",
+    "source": "https://commons.wikimedia.org/wiki/File:US_Navy_090331-N-6552M-123_Marines_assigned_to_the_13th_Marine_Expeditionary_Unit_(13th_MEU)_practice_boxing.jpg"
+  },
+  {
+    "page": 25395449,
+    "input_url": "https://upload.wikimedia.org/wikipedia/commons/e/e3/U.S._Marine_Corps_Cpl._Damarias_Russell%2C_left%2C_strikes_his_opponent_Army_Spc._Zacchaeus_Hardrick_with_a_left_hook_at_the_2011_Armed_Forces_Boxing_Championship_at_the_Chaparral_Fitness_Center_at_Lackland_Air_110218-F-YM869-003.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "sha256": "19e55124532aa04f56f4a8b32af56310b12a9f30565e446114470e5c1bd3d495",
+    "expected": "withhold",
+    "source": "https://commons.wikimedia.org/wiki/File:U.S._Marine_Corps_Cpl._Damarias_Russell,_left,_strikes_his_opponent_Army_Spc._Zacchaeus_Hardrick_with_a_left_hook_at_the_2011_Armed_Forces_Boxing_Championship_at_the_Chaparral_Fitness_Center_at_Lackland_Air_110218-F-YM869-003.jpg"
+  },
+  {
+    "page": 18302122,
+    "input_url": "https://upload.wikimedia.org/wikipedia/commons/5/53/US_Navy_120201-N-ZZ999-444_Navy_Information_Technician_2nd_Class_Nicole_Saunders_jabs_Spc._Dianeya_Nodarse_their_bout_in_the_finals_of_the_2012_Arm.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "sha256": "211982020e8e806fcd0eb31f4187fb5886024be1cecce5711e32a3faab123376",
+    "expected": "withhold",
+    "source": "https://commons.wikimedia.org/wiki/File:US_Navy_120201-N-ZZ999-444_Navy_Information_Technician_2nd_Class_Nicole_Saunders_jabs_Spc._Dianeya_Nodarse_their_bout_in_the_finals_of_the_2012_Arm.jpg"
+  }
+]

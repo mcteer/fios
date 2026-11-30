@@ -8,9 +8,10 @@
   <link rel="stylesheet" href="/style.css">
   <script defer src="/projects.js"></script>
 </head>
-<body>
+<body class="projects-page$image_page">
 <main class="chat-workspace">
-  <header><a href="/chat">Private chat</a><h1>Projects</h1></header>
+  <header class="project-top"><a href="/chat">Private chat</a><h1>Projects</h1></header>
+  <header class="image-top"><a id="image-project-link" href="/projects">Projects</a><h1>Create image</h1></header>
   <aside aria-label="Project library">
     <form id="create">
       <label for="new-title">Project name</label>
@@ -23,7 +24,13 @@
     <button id="more-projects" type="button" hidden>More Projects</button>
   </aside>
   <section aria-labelledby="title">
-    <h2 id="title">Choose a Project</h2>
+    <div class="project-heading">
+      <h2 id="title">Choose a Project</h2>
+      <div class="project-art-links">
+        <button id="open-art-studio" type="button" hidden>Create image</button>
+        <button id="open-art-tools" type="button" hidden>Artwork tools</button>
+      </div>
+    </div>
     <p id="status" role="status"></p>
     <div id="workspace" hidden>
       <details>
@@ -125,6 +132,163 @@
           <button id="dismiss-draft" type="button">Dismiss</button>
         </form>
       </details>
+      <details id="campaign-art" hidden>
+        <summary id="art-heading">Create image</summary>
+        <div class="art-workbench">
+          <div class="art-tools">
+            <form id="art-form">
+              <label for="art-brief" class="art-prompt-label">Describe your image</label>
+              <textarea id="art-brief" maxlength="4096" rows="4" required placeholder="A lantern-lit dwarven market beneath a mountain, warm light on carved stone"></textarea>
+              <div id="art-basic-size">
+                <label for="art-size">Image size</label>
+                <select id="art-size">
+                  <option value="low">Small</option>
+                  <option value="medium" selected>Medium</option>
+                  <option value="high">Large</option>
+                </select>
+                <label for="art-aspect">Aspect ratio</label>
+                <select id="art-aspect"></select>
+              </div>
+              <div class="art-settings" data-art-tool>
+          <div>
+          <label for="art-style">Style</label>
+          <select id="art-style"><option value="fantasy">Painted fantasy</option><option value="realistic">Realistic</option></select>
+          </div>
+          <div>
+          <label for="art-setting">Setting</label>
+          <select id="art-setting">
+            <option value="medieval">Medieval fantasy</option>
+            <option value="steampunk">Steampunk</option>
+          </select>
+          </div>
+          <div>
+          <label for="art-ratio">Aspect ratio</label>
+          <select id="art-ratio"></select>
+          </div>
+          <div>
+          <label for="art-resolution">Resolution</label>
+          <select id="art-resolution">
+            <option value="low">Low</option>
+            <option value="medium" selected>Medium</option>
+            <option value="high">High</option>
+          </select>
+          </div>
+              </div>
+              <button id="art-primary" type="submit">Generate</button>
+              <details class="art-disclosure" id="art-character-panel" data-art-tool>
+                <summary>Characters</summary>
+                <div class="art-advanced">
+          <label for="art-edition">Rules edition</label>
+          <select id="art-edition">
+            <option value="campaign">Campaign catalog</option>
+            <option value="5.1">5e</option><option value="5.2.1">5.5e</option>
+          </select>
+          <label for="art-species">Species or lineage</label>
+          <select id="art-species"></select>
+          <label for="art-lineage">Ancestry</label>
+          <select id="art-lineage"></select>
+          <label for="art-name">Character name</label>
+          <input id="art-name" maxlength="128" placeholder="Subject">
+          <label for="art-palette">Skin or scale palette override</label>
+          <input id="art-palette" maxlength="256">
+          <label for="art-appearance">Individual features</label>
+          <input id="art-appearance" maxlength="256">
+          <label for="art-figure">Adult figure reference</label>
+          <select id="art-figure" aria-describedby="art-figure-help" disabled>
+            <option value="">Follow the brief</option>
+            <optgroup label="Body proportions">
+              <option value="adult-female">Female anatomy</option>
+              <option value="adult-male">Male anatomy</option>
+            </optgroup>
+            <optgroup label="Nonsexual adult nude studies">
+              <option value="adult-female-study">Female nude study</option>
+              <option value="adult-male-study">Male nude study</option>
+            </optgroup>
+          </select>
+          <p id="art-figure-help">Choose a species to apply an optional adult figure reference.</p>
+          <label for="art-build">Muscle mass</label>
+          <select id="art-build" disabled>
+            <option value="">Follow the brief</option>
+            <option value="frail">Frail</option>
+            <option value="normal">Normal</option>
+            <option value="athletic">Athletic</option>
+            <option value="muscular">Muscular</option>
+          </select>
+          <button id="art-add-subject" type="button" disabled>Add character to scene</button>
+          <ul id="art-subjects" aria-label="Characters in scene"></ul>
+                </div>
+              </details>
+              <details class="art-disclosure" id="art-sharing-panel" data-art-tool>
+                <summary>Player sharing</summary>
+          <label for="art-player-description">Player artwork description</label>
+          <input id="art-player-description" maxlength="240" placeholder="Leave blank for private artwork">
+          <label><input id="art-use-player-source" type="checkbox"> Include the selected approved Project entry</label>
+              </details>
+            </form>
+            <details class="art-disclosure" id="art-reference-panel" data-art-tool hidden>
+              <summary>Use a portrait as a reference</summary>
+        <form id="art-reference-form" hidden>
+          <label for="art-photo">Photo for a D&amp;D character</label>
+          <input id="art-photo" type="file" accept="image/jpeg,image/png,image/heic,.heic" required>
+          <label><input id="art-photo-permission" type="checkbox" required>
+            This is my photo or I have the person's permission to use it.
+          </label>
+          <button>Attach portrait</button>
+          <p id="art-reference-status" role="status"></p>
+        </form>
+            </details>
+        <details id="swap-panel" data-art-tool>
+          <summary>Face or head swap</summary>
+          <form id="swap-form">
+            <p>Add a portrait and the artwork you want to edit. Mark the face or head in each image.</p>
+            <div id="swap-images"></div>
+            <label for="swap-scene">Describe the character scene</label>
+            <input id="swap-scene" required maxlength="400" placeholder="A robed scholar reading a book in her study">
+            <label for="swap-mode">Replacement</label>
+            <select id="swap-mode"><option value="face">Face</option><option value="head">Whole head</option></select>
+            <label for="swap-style">Character art style</label>
+            <select id="swap-style"><option value="fantasy">Painted fantasy</option><option value="realistic">Realistic</option></select>
+            <label><input id="swap-consent" type="checkbox" required> I have permission to use both images and the person’s likeness for this edit.</label>
+            <button id="swap-submit" disabled>Replace selected area</button>
+            <p id="swap-status" role="status">A qualified Studio is required for this edit.</p>
+          </form>
+        </details>
+          </div>
+          <div class="art-output">
+            <div class="art-stage">
+              <p id="art-empty">Your image will appear here.</p>
+        <img id="art-result" hidden alt="Reviewed private campaign artwork" width="480">
+            </div>
+            <p role="status" id="art-status"></p>
+            <details id="art-effective" hidden>
+              <summary>Prompt sent to the model</summary>
+              <pre id="art-preview" hidden></pre>
+            </details>
+            <div class="art-actions">
+        <button type="button" id="art-generate" data-art-tool hidden>Generate</button>
+        <button type="button" id="art-cancel" hidden>Cancel generation</button>
+        <button type="button" id="art-regenerate" data-art-tool hidden>Try another seed</button>
+        <button type="button" id="art-approve" data-art-tool hidden>Approve artwork for players</button>
+        <button type="button" id="art-withdraw" data-art-tool hidden>Withdraw player artwork</button>
+        <button type="button" id="art-illustrate" data-art-tool hidden>Illustrate selected approved handout</button>
+        <section id="art-illustration" data-art-tool hidden>
+          <p id="art-illustration-status" role="status"></p>
+          <a id="art-illustration-zoom" hidden target="_blank" rel="noopener"><img id="art-illustration-image" width="480" alt="Open the checked handout at full size"></a>
+          <pre id="art-illustration-text"></pre>
+          <button type="button" id="art-illustration-cancel" hidden>Cancel composition review</button>
+          <button type="button" id="art-illustration-approve" hidden>Approve illustrated PNG</button>
+          <button type="button" id="art-illustration-download" hidden>Download approved PNG</button>
+          <button type="button" id="art-illustration-withdraw" hidden>Withdraw illustrated PNG</button>
+        </section>
+            </div>
+        <section id="art-recent" data-art-tool hidden aria-label="Private artwork history">
+          <h3>Recent private artwork</h3>
+          <ul id="art-history"></ul>
+          <button type="button" id="art-older" hidden>Older requests</button>
+        </section>
+          </div>
+        </div>
+      </details>
       <section id="handout" hidden aria-labelledby="handout-heading">
         <h3 id="handout-heading">Player-visible edition</h3>
         <button id="review-handout" type="button">Review saved edition</button>
@@ -142,8 +306,10 @@
 </main>
 <section id="player-view" hidden aria-labelledby="player-title">
   <h1 id="player-title">Player handout</h1>
+  <img id="player-illustration" hidden alt="Approved illustrated handout" width="768">
   <pre id="player-text"></pre>
   <p id="player-status" role="status"></p>
+  <button id="download-player-illustration" type="button" hidden>Download PNG</button>
   <button id="download-handout" type="button">Download text</button>
   <button id="close-player" type="button">Return to Project</button>
 </section>

@@ -1,0 +1,223 @@
+# Visual cues are original summaries of the text and illustrations in Spec 012.
+# A character palette can override these defaults without changing narration.
+# Anatomy uses named body regions so the renderer receives concrete visual cues.
+version = 26
+
+[styles]
+fantasy = "Grounded tabletop fantasy oil painting. Anatomically grounded facial planes and eyes, visible brushwork, tactile skin, wool and leather, layered earth colors and directional light. Make stature readable against nearby objects."
+
+[study_styles]
+fantasy = "Classical fantasy oil figure study. Anatomical planes, textured skin, layered earth colors and directional studio light."
+
+[landscape_styles]
+fantasy = "Grounded tabletop fantasy landscape oil painting. Visible brushwork, layered color, textured buildings and terrain, and atmospheric depth. Leave streets and foreground unoccupied."
+
+[settings.medieval]
+wardrobe = "Medieval fantasy setting. Default wardrobe: woven wool or linen tunics, layered cloaks, and simple belt pouches as appropriate to occupation, weather and social role. Follow species and brief for footwear. Use hand-worked wood, iron, cloth and stone for the requested props and scenery."
+armor = "For the requested armor, use a quilted gambeson, fitted mail or articulated plate suited to the chosen period and body. Fit it over the layers the brief specifies."
+weapon = "Give the requested medieval weapon its recognizable silhouette, with period hand-forged metal, wood, and leather where appropriate."
+
+[settings.steampunk]
+wardrobe = "Steampunk setting with an alternate steam-age look. Default wardrobe: high-collared shirts, waistcoats or fitted work coats, wool and canvas chosen for the role. Follow species and brief for footwear. Use patinated brass fittings, dark iron, hardwood, glass and visible clockwork only where the scene supports them."
+armor = "Give the requested protective gear a steam-age silhouette with riveted metal, leather padding and articulated joints."
+weapon = "Render the requested fictional steampunk weapon as a period prop with patinated brass, dark iron and a legible silhouette."
+
+# Original visual directions derived from the adult figure studies in the field guide.
+# A selected figure provides construction cues under the requested wardrobe.
+[humanoid]
+common = "For humanoids, balance the rib cage over the pelvis and align loaded joints over the support. Match age, wardrobe and requested muscle mass."
+adult-female = "Adult female figure. Use individual rib cage and pelvis widths and a natural hip-to-thigh transition. A small, medium or large bust changes volume relative to the chest wall and how fabric rests over it."
+adult-male = "Adult male figure. Size shoulder span, chest depth and waist to the individual. Keep elbows, wrists and knees proportional as muscle volume varies."
+
+[muscle_mass]
+frail = "Frail build. Reduced muscle volume in the upper arms, shoulders and thighs. Bone and joint landmarks are more apparent."
+normal = "Normal build. Moderate muscle volume with soft transitions at the shoulders, arms, abdomen and thighs."
+athletic = "Athletic build. Clearly defined, moderately developed shoulders, forearms and thighs with age-appropriate proportions."
+muscular = "Muscular build. Fuller deltoids, chest, upper arms and thighs. Keep the elbows, knees and wrists at natural sizes."
+
+[adult_studies]
+adult-female-study = "Nonsexual nude adult figure study with neutral full-figure framing. Keep the requested breast size, natural attachment and slight asymmetry. In a relaxed stance, the mons pubis blends into two softly rounded outer folds that meet along a shallow, tapering central crease. The folds rest together with a smooth transition into the inner thighs. Follow the requested grooming."
+adult-male-study = "Nonsexual nude adult figure study with neutral full-figure framing. Respect the requested small, medium or large penis size relative to the pelvis. The relaxed shaft emerges below the pubic mound and hangs downward, with one continuous glans or foreskin contour and a single scrotal sac below and behind the shaft."
+
+# Tested as the opening sentence of a single adult life study.
+[study_builds]
+frail = "A slender, frail adult with narrow shoulders, a visible collarbone and thin upper arms and thighs."
+normal = "An adult with an average build, moderately wide shoulders and softly contoured arms and thighs."
+athletic = "A lean, athletic adult with visible shoulder and thigh definition and moderately developed upper arms."
+muscular = "A heavily muscled adult with wide shoulders, full deltoids, thick upper arms, a deep muscular chest and visibly broad thighs."
+
+[species.dragonborn]
+editions = ["5.1", "5.2.1"]
+anatomy = { stature = "Broad, upright humanoid with a thick-boned build, about five to seven feet in the revised rules.", head = "Deep draconic muzzle, nostrils near the tip, hinged toothed jaw, cheek scales, swept cranial horns and bright eyes.", torso = "Heavy rib cage and neck with overlapping scales continuous across chest and shoulders.", limbs = "Jointed arms and legs; clawed, grasping hands and clawed feet. Match scale color from muzzle to extremities." }
+palette = "Brass, bronze, rust or copper-green unless ancestry is specified. Carry scale colors across face and limbs."
+legacy = "Three fingers and a thumb per hand, with a wingless, tailless resting silhouette."
+lineages = { black = "lustrous black", blue = "deep blue", brass = "warm brass", bronze = "burnished bronze", copper = "reddish copper", gold = "metallic gold", green = "deep green", red = "red to scarlet", silver = "cool silver", white = "white scales" }
+
+[species.dwarf]
+editions = ["5.1", "5.2.1"]
+anatomy = { stature = "Roughly four and a half feet tall. A deep, barrel-shaped rib cage and wide shoulders on a compact adult skeleton.", head = "Grounded live-action fantasy casting. A mature face with naturally sized deep-set eyes, a flat plane across the cheekbones, a strong straight nose and a wide squared chin. Rounded ear rims sit flush against the temples. Hair and beard follow the individual.", torso = "A long, strong torso relative to the legs. The shoulder girdle is broad compared with the head. Show the thickness of the chest in profile.", limbs = "Dense forearms, broad palms, comparatively short sturdy shins and ordinary boot-sized feet." }
+palette = "Deep brown, warm tan or lighter ruddy skin. Black, brown, gray or red hair."
+legacy_lineages = { hill-dwarf = "Use the chosen earthy skin tone and a visibly compact adult build." }
+
+[species.elf]
+editions = ["5.1", "5.2.1"]
+anatomy = { stature = "Light upright frame at roughly human stature.", head = "Fine jaw and usually little facial hair. Each outer ear has a normal attachment, inner bowl, and a long rim tapering upward and back.", torso = "Slender neck and shoulders leading into a lightly built rib cage.", limbs = "Long, lightly built limbs with articulated elbows, five-digit hands and proportionate feet." }
+palette = "Human complexion ranges, or copper, bronze and cool pale hues appropriate to lineage and setting."
+legacy_lineages = { high-elf = "A setting-specific palette, such as bronze for a sun elf or cool alabaster for a moon elf." }
+lineages = { high-elf = "A setting-specific palette, such as bronze for a sun elf or cool alabaster for a moon elf.", wood-elf = "Copper or warm brown skin with an optional olive cast.", drow = "A familiar Underdark palette uses dark gray skin and light hair." }
+
+[species.gnome]
+editions = ["5.1", "5.2.1"]
+anatomy = { stature = "About three to four feet as an adult, with a lightly built, compact frame and an ordinary object for scale.", head = "Prominent nose bridge, naturally proportioned eyes and pointed ears extending laterally from a visible inner bowl. Use age-appropriate facial planes.", torso = "Compact shoulders and chest with a head sized to the subject's age.", limbs = "Slim, short limbs and small dexterous hands with visible knuckles. Put the feet on the same ground plane as nearby furniture." }
+palette = "Individual complexion, such as tan, walnut brown, fair or pale gray. Set hair and eyes separately."
+legacy_lineages = { rock-gnome = "Keep the individual complexion. Use a familiar tool or prop for scale." }
+lineages = { forest-gnome = "Keep the individual complexion. Make the ear profile readable against the scene.", rock-gnome = "Keep the individual complexion. Use a familiar tool or prop for scale." }
+
+[species.halfling]
+editions = ["5.1", "5.2.1"]
+anatomy = { stature = "A compact, often solidly built small humanoid, about two to three feet as a revised adult. Use human-sized furniture for scale; children are smaller.", head = "Rounded cheeks, distinct nose and chin, moderate head size, and age-appropriate eyes. Each small ear has a distinct short point at the upper rear rim, a visible inner bowl and a rounded lobe. Show the pointed outline beyond the hair.", torso = "Compact rounded rib cage and low shoulders, with the neck and waist visible in the posture.", limbs = "Short legs and small hands. A child's thighs, shins, calves, ankles and heels have child-sized proportions with smooth bare skin. Bare feet have a modestly elongated forefoot and toes, with a normal heel and moderate width. The extra length is visible in profile. Keep short foot hair on the tops of the feet, below the ankles. Show heel to toe from the side when visible in the composition." }
+palette = "Fair ruddy through tan and brown skin. Wavy sandy or brown hair and brown or hazel eyes are options."
+legacy_lineages = { lightfoot = "Use the individual's halfling palette and a familiar object for scale." }
+
+[species.human]
+editions = ["5.1", "5.2.1"]
+anatomy = { stature = "Age-appropriate human stature and build; revised rules offer Small or Medium adults.", head = "Rounded outer ears with a visible lobe, articulated jaw and an individual brow, nose and cheek structure.", torso = "Shoulders and rib cage aligned with the pelvis and balanced over the supporting foot or seat.", limbs = "Normally articulated elbows and knees, five-digit hands and proportionate feet." }
+palette = "Full range of human complexions and undertones, hair types and eye colors."
+
+[species.tiefling]
+editions = ["5.1", "5.2.1"]
+anatomy = { stature = "Age-appropriate humanoid proportions, with Small and Medium options in the revised rules.", head = "When horned, each horn roots in the skull and curves continuously to one smoothly tapered intact tip. Show both attachments. Choose eyes and teeth for the legacy.", torso = "Humanoid rib cage and pelvis; where present, a muscular tail emerges from the base of the spine.", limbs = "Articulated humanoid hands, elbows and knees. Carry the complexion from face to hands and feet." }
+palette = "Human tones, red or a setting-specific palette such as dusky purple or lavender."
+legacy = "Infernal heritage can show curled or swept horns, a muscular tail, pointed canines and solid-color eyes."
+legacy_lineages = { infernal = "Human tones and reds with established infernal traits." }
+lineages = { abyssal = "Individual palette with optional fur, horns or tusks.", chthonic = "Individual fiendish palette, from gaunt to unearthly features.", infernal = "Human tones, reds or dusky purples, with optional spines and golden eyes." }
+
+[species.half-elf]
+editions = ["5.1"]
+anatomy = { stature = "Humanlike or lightly built elven adult around five to six feet tall.", head = "Individual brow, cheekbones and jaw, sometimes facial hair. A subtly tapered ear tip rises from a humanlike lobe and bowl.", torso = "Choose the neck, shoulders and rib cage for the character's individual build.", limbs = "Humanlike arms and legs with five-digit hands and feet proportional to the selected frame." }
+palette = "Choose skin, hair and eyes from either family, such as warm tan with golden eyes."
+
+[species.half-orc]
+editions = ["5.1"]
+anatomy = { stature = "Humanlike upright adult, often substantial in build.", head = "Select brow, jaw and ear shape independently. Two short, curved ivory tusks grow upward from a broad lower jaw. The mouth corners curve outward around each tusk. A continuous roll of lower lip comes up in front of the near side of each broad base, hiding its bottom edge. A short shaded crease follows the rim where flesh meets ivory. Their worn tips sit higher than the upper lip and point toward the cheekbones. Use the same warm light and soft contact shadow on tusk and skin.", torso = "Often a thick neck and deep chest with shoulders sized to the individual.", limbs = "Jointed humanlike limbs, substantial upper arms and hands in proportion. Match skin undertone to the face." }
+palette = "Gray-tinged skin can carry the undertone of either family. Cool violet-gray is one illustrated example."
+
+[species.goliath]
+editions = ["5.2.1"]
+anatomy = { stature = "Seven to eight feet tall. Use scale from a human adult on the same plane, or a familiar doorway.", head = "Proportionate giant-kin face with a heavy brow, broad nose and defined jaw. Hair and markings are individual.", torso = "Broad shoulders, deep chest and pliable skin over living muscle. Charcoal markings lie flat against the skin.", limbs = "Long proportional limbs, humanlike elbows and knees, broad hands with pliable skin creasing over knuckles, and broad proportional feet." }
+palette = "Use a recorded giant-family palette, with optional individual markings."
+lineages = { stone = "Slate-gray living skin with optional dark pigmentation markings.", fire = "Dark skin with optional red hair drawn from fire giant ancestry.", cloud = "Choose an individual complexion for this family.", frost = "Choose an individual complexion for this family.", hill = "Choose an individual complexion for this family.", storm = "Choose an individual complexion for this family." }
+
+[species.orc]
+editions = ["5.2.1"]
+anatomy = { stature = "Tall upright humanoid with a humanlike skeleton and individual build.", head = "A broad lower jaw and short pointed ears. In the closed mouth, two small lower canines form modest tusks. The lower lip wraps around their roots. Only the short worn ivory tips peek above the lip, within the width of the mouth and well below the nose. Match the light on the lips and teeth.", torso = "Living gray skin with soft shading and fine pores over neck and shoulders.", limbs = "Natural skin folds over humanlike elbows and knuckles. Arms, hands and legs share the complexion of the face." }
+palette = "Warm or cool gray with the same skin undertone across face, hands and arms."
+
+[species.shadar-kai]
+editions = []
+anatomy = { stature = "Lean upright elven frame; apparent adult age can vary by plane.", head = "Defined brow and cheekbones, tapered outer ears. Both entire eyeballs are solid pitch black from inner corner to outer corner. Each opening between the lids is one continuous matte black shape, without a visible iris, pupil or sclera.", torso = "Lean neck and shoulders with the same pale ash-gray complexion wherever skin is visible.", limbs = "Slender jointed limbs and proportional hands and feet. Under the same light, the face, ears, neck and hands share one ash-gray undertone." }
+palette = "Pale ash-gray skin with optional white-gray hair. Preserve complexion under warm or colored light."
+
+[species.aasimar]
+editions = []
+anatomy = { stature = "Individual mortal humanoid stature and build.", head = "Individual mortal features with an optional localized celestial sign, for example luminous irises.", torso = "Ordinary anatomy unless a specified revelation is active; distinguish any manifested wings from clothing.", limbs = "Proportionate arms, hands, legs and feet. Any celestial markings stay in their chosen locations." }
+palette = "Individual humanoid complexion, eye and hair colors. Localize any celestial glow to the chosen sign."
+
+# Medium retains the existing ratios in authoring.toml. The other tiers
+# preserve the same aspect ratio and fit the existing 4 MiB RGB PNG allotment.
+[resolutions.low]
+"1:1" = [512, 512]
+"3:4" = [384, 512]
+"4:3" = [512, 384]
+"9:16" = [432, 768]
+"16:9" = [768, 432]
+
+[resolutions.high]
+"1:1" = [1152, 1152]
+"3:4" = [1008, 1344]
+"4:3" = [1344, 1008]
+"9:16" = [864, 1536]
+"16:9" = [1536, 864]
+
+
+# Original visual shorthand for backgrounds. These cues describe broad forms,
+# materials and atmosphere without encoding published maps or compositions.
+[locations]
+"Castle Ravenloft" = { aliases = ["Ravenloft"], cue = "Barovian Gothic nocturne in midnight blue and black. One compact fortress perches on a sheer black crag. The highest point is a needle-tipped round spire; just beside it rises a slimmer open cylinder crowned by battlements. Round turrets huddle at their feet. A narrow drawbridge climbs across a fog-filled ravine and ends at a pointed arched gate. Only a few windows burn orange against the almost black masonry. Follow the scene's requested time of day." }
+"Village of Barovia" = { aliases = ["Barovia"], cue = "A small, subdued mountain-valley village with steep roofs, weathered timber, shuttered windows and low mist. Castle Ravenloft can silhouette the distant cliff." }
+"Vallaki" = { aliases = [], cue = "A walled Barovian market town, with a timber palisade, closely spaced roofs and misty wooded hills. Faded festival banners fit an occupied town square." }
+"Waterdeep" = { aliases = ["City of Splendors"], cue = "Dense city roofs reach from the tall coastal bluffs of Mount Waterdeep down to Deepwater Harbor. A curving rocky peninsula shelters the broad blue bay and many masted ships alongside long piers. A colossal weathered stone figure, one of the Walking Statues, rises among the close-packed wards. Use the geographic landmarks visible from the requested viewpoint." }
+"Baldur's Gate" = { aliases = [], cue = "The dense Lower City wraps a broad curved inlet of the Chionthar, with wharves along its inner arc. A gated wall separates its crowded warehouses and steep roofs from the wealthier Upper City above." }
+"Neverwinter" = { aliases = [], cue = "A warm steaming river cuts through a walled coastal city and empties into the harbor. Several distinct stone bridges join its crowded banks. Castle Never sits by the river mouth, and volcanic Mount Hotenow is distant inland where visible." }
+"Sharn" = { aliases = ["City of Towers"], cue = "A vertical metropolis of immense towers, high bridges and layered districts. Lower streets disappear into shadow while flying traffic threads between the sunlit towers." }
+"Sigil" = { aliases = ["City of Doors", "city of Sigil"], cue = "An impossible city built on the inner surface of a vast torus. Beyond the foreground streets, whole districts curl up both sides of the frame, with rows of upside-down city roofs directly overhead. Small doorways and portal arches sit in the street walls." }
+"Menzoberranzan" = { aliases = [], cue = "An Underdark city within a vast sunless cavern. Real stalactites hang directly overhead and pointed dwellings are carved into the stalagmites below. Narbondel, a thick natural stone column, rises through the open space, with dim ember light and scattered violet windows." }
+"City of Brass" = { aliases = [], cue = "A walled city on dark basalt above the glowing Sea of Fire. Orange canals divide districts and lead into a sheltered harbor. Brass domes, stepped terraces and narrow towers rise through hot haze." }
+"Radiant Citadel" = { aliases = [], cue = "Show an entire island city floating unsupported in pale Ethereal fog, with its rocky underside exposed above empty space. Dense terraces wrap a single elongated faceted diamond that projects above the city and below its hanging base." }
+
+"Luskan" = { aliases = ["City of Sails"], cue = "Dense ship wharves on both banks of the Mirar open into a cold harbor broken by small islands and bridged channels. The Hosttower on its own island has a central trunk that visibly splits into several rising stone spires." }
+"Silverymoon" = { aliases = [], cue = "An elegant green riverside city with gardens and slim masonry towers. A luminous translucent arch, the Moonbridge, crosses the Rauvin between the two built-up banks." }
+"Candlekeep" = { aliases = [], cue = "An enclosed library fortress on a headland above the ocean. Sea cliffs frame its clustered book towers, walled courtyard and single road approaching the gate from inland." }
+"Port Nyanzaru" = { aliases = [], cue = "A tropical stone-walled harbor set against the dense jungle of Chult. Bright awnings and painted buildings crowd the stepped hills of the market city. Use rich foliage, humid air and brilliant fabric." }
+"Free City of Greyhawk" = { aliases = ["City of Greyhawk", "Greyhawk City", "Greyhawk"], cue = "A walled trading city on a low rise beside the Selintan River. Inner stone walls divide three built-up sections. Compact tiled roofs through the low quarters contrast with the Grand Citadel high on the northern rise." }
+"Ravnica" = { aliases = [], cue = "A vast urban expanse of steep masonry rooftops, ornate stone towers and layered civic buildings. Densely built blocks continue all the way to the horizon under scattered arcs of magical light." }
+"Elturel" = { aliases = [], cue = "A fortified city on a hill overlooking the River Chionthar with a central High Hall. In its era before the descent, a brilliant magical second sun hangs over the skyline. Follow any era or plane specified in the prompt." }
+"Rosohna" = { aliases = [], cue = "The Kryn capital in Xhorhas, under an unnaturally dark sky. Cool stone towers and streets are picked out by lanterns, with underground chambers and cultivated fungi suggested at the edges." }
+"Bazzoxan" = { aliases = [], cue = "Jagged reddish mountains close around a compact fortified settlement. Above the huddled low buildings, sharply pointed black spires frame a monumental dark arched entrance carved into the mountain." }
+"Kalaman" = { aliases = [], cue = "A fortified port on the northern Solamnic coast. Ships and warehouses fill the waterfront while stone ramparts enclose the harbor town and Castle Kalaman rises above its roofs." }
+"Krezk" = { aliases = [], cue = "A compact mountain settlement at the western edge of Barovia. A walled enclosure contains low houses and fir trees, with a solitary abbey on a steep rise above the village." }
+"Gracklstugh" = { aliases = [], cue = "Stone workshops and docks along the black Darklake sit inside a vast continuous rocky cavern. A dark cleft divides the built districts. Orange forge light reflects in the water and illuminates the hanging rock ceiling." }
+"Blingdenstone" = { aliases = [], cue = "A deep gnome settlement cut into pale Underdark rock. Use joined cavern chambers, short masonry buildings, crystal reflections and stonework fitted tightly around natural cave pillars." }
+"Rock of Bral" = { aliases = ["Bral"], cue = "A trading city on the broad, nearly flat upper face of a free-floating asteroid. Timber sailing ships dock near the densely built pointed end, with greener estates toward the high city. Show rough exposed rock underneath against open stars." }
+"City of Tyr" = { aliases = ["Free City of Tyr", "City-State of Tyr", "Athasian Tyr", "Tyr, Athas"], cue = "A low walled desert city in Athas. The stepped brick ziggurat towers over sun-baked adobe roofs beside an open stone arena. Dry mountains and a red sun frame the skyline." }
+
+[armor]
+half_plate = "Half plate reads as large shaped steel plates over the torso and shoulders, leather-strapped greaves at the shins, and flexible cloth visible at the legs and joints."
+
+# Original descriptions of exterior silhouettes for fictional art only. The
+# catalog covers the union of SRD 5.1 and 5.2.1 standard weapon tables.
+[weapons]
+Club = "Compact, straight wooden cudgel with a rounded thick end and a visibly narrower grip."
+Dagger = "Short pointed double-edged blade with a compact grip and a small crossguard."
+Greatclub = "Two-handed heavy wooden cudgel with a broad blunt end and a long narrow grip."
+Handaxe = "Small single blade flaring outward from a short, gently curved one-hand handle."
+Javelin = "Slender shaft with a small narrow leaf-shaped point."
+"Light Hammer" = "Compact transverse block on a slim short handle, sized for one hand."
+Mace = "Rigid short haft with a rounded or flanged metal head fixed directly to its end."
+Quarterstaff = "Long straight staff, nearly uniform in thickness, with blunt ends."
+Sickle = "Small hooked crescent blade curving back toward a short hand grip."
+Spear = "Straight shaft with a single broad leaf-shaped point on its axis."
+Dart = "Small slender pointed dart with short feather fletching."
+"Light Crossbow" = "Simple slim stock with a transverse bow across the front and the string spanning that bow."
+Shortbow = "Compact curved bow with a single visible string between the two bent tips."
+Sling = "Two flexible cords meet at a small flexible central pouch."
+Battleaxe = "Medium axe with a robust head and a compact haft suitable for one hand. The head can be single- or double-edged."
+Flail = "A short bare handle ending in an eyelet. A loose sagging chain crosses open space from that eyelet to a separate spiked metal ball, which hangs clear of the handle."
+Glaive = "Long pole whose upper end carries a long, single-edged knife-shaped blade with a swept tip."
+Greataxe = "A broad double axe. The metal head forms a symmetrical butterfly of two mirrored crescent blades, with sharp upper corners and deep scallops below. A compact russet leather grip has silver cuffs and a small end cap."
+Greatsword = "A long broad straight blade, prominent crossguard and elongated two-handed grip."
+Halberd = "Tall upright polearm ending in a central spearpoint, with a side axe blade and a hooked back."
+Lance = "Long tapered conical silhouette with a flared guard just forward of the handgrip."
+Longsword = "Straight tapering double-edged blade, simple crossguard and a modestly extended grip."
+Maul = "Long straight two-hand haft carrying a large blunt rectangular hammer head."
+Morningstar = "Rigid single haft with a spiked metal ball fixed directly at the end."
+Pike = "Exceptionally long narrow shaft with a small spearhead aligned with the shaft."
+Rapier = "A fine needlelike straight blade and an ornate cup or swept basket around the knuckles. Make the guard visibly wrap around the hand."
+Scimitar = "Swept single-edged blade with one continuous forward curve and a compact grip."
+Shortsword = "Compact and straight double-edged blade with a short grip and modest guard."
+Trident = "Three clearly separate upward tines sharing one base atop a straight long shaft."
+Warhammer = "Compact haft carrying a broad squared hammer face, with a narrower rear profile."
+"War Pick" = "Compact haft, one slender curved beak on its transverse head and a small counterface."
+Whip = "A firm short handle transitioning to a long, tapering, flexible lash."
+Blowgun = "A slender straight tube with a plain open end and a small mouthpiece."
+"Hand Crossbow" = "A compact T-shaped fantasy crossbow, about as long as a forearm. The short transverse bow lies horizontally across the nose. A small curved one-hand grip drops beneath the rear."
+"Heavy Crossbow" = "A broad sturdy stock with a wide transverse bow, thick limbs and a substantial rear shoulder piece."
+Longbow = "Tall curved bow with a shallow arc, long tapered limbs and clearly separated tips joined by a single string."
+Musket = "A period fantasy prop with a long straight metal barrel and a full timber shoulder stock in profile."
+Pistol = "A period fantasy sidearm with a short exposed barrel and a small curved timber grip."
+Net = "A loose sheet of knotted cord with visible mesh and a weighted perimeter, bundled or spread as the scene requests."
+
+
+[held_greataxe]
+caption = "great double axe, cradled horizontally in both hands"
+cue = "The entire weapon fits across the torso. The metal part is massive, equal crescent wings on the left and right of the socket. Deep scallops in both lower edges. Leather wrappings broken by silver cuffs fill the short grip. Both ends visible."

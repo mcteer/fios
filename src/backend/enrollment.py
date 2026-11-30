@@ -148,7 +148,7 @@ class Ledger:
         now = self.clock()
         key = node, route
         recent = [at for at in self.budgets.get(key, ()) if now - at < 10]
-        if len(recent) >= {"session": 4, "heartbeat": 12, "scheduling": 30, "inference": 100}[route]:
+        if len(recent) >= {"session": 4, "heartbeat": 12, "scheduling": 30, "inference": 100, "art-media": 256}[route]:
             raise Rejected("limited", 429)
         self.budgets[key] = recent + [now]
 

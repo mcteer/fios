@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/style.css">
   <script defer src="/chat.js"></script>
 </head>
-<body>
+<body class="chat-page">
 <main class="chat-workspace">
   <header>
     <a href="/">Cluster overview</a>
@@ -22,14 +22,6 @@
   </aside>
   <section aria-labelledby="title">
     <h2 id="title">New conversation</h2>
-    <details id="copy-project">
-      <summary>Copy messages to a Project</summary>
-      <label for="copy-destination">Destination</label>
-      <select id="copy-destination"></select>
-      <button id="copy-more" type="button" hidden>More Projects</button>
-      <button id="copy-preview" type="button">Preview selected messages</button>
-      <div id="copy-review"></div>
-    </details>
     <div id="thread" aria-label="Conversation" aria-live="off"></div>
     <p id="status" role="status"></p>
     <p id="research-remaining" hidden></p>
@@ -38,8 +30,19 @@
       <ul id="research-sources"></ul>
     </section>
     <form id="composer">
+      <p id="research-disclosure" hidden></p>
+      <label for="prompt">Message</label>
+      <textarea id="prompt" name="prompt" rows="4" required maxlength="16384"
+        placeholder="Ask a question or describe what you want to do"></textarea>
+      <button id="send" type="submit" disabled>Send</button>
+      <button id="stop" type="button" hidden disabled>Stop</button>
+    </form>
+    <details id="chat-options">
+      <summary>Chat options</summary>
+      <div class="chat-options-grid">
       <label for="alias">Model</label>
       <select id="alias" name="alias" aria-describedby="large-moe-limits">
+        <option value="auto" selected>Automatic</option>
         <option value="general-chat">General chat</option>
         <option value="coding">Coding</option>
         <option value="paired-coding" disabled>Paired Studio coding</option>
@@ -50,13 +53,17 @@
       <label id="search-option" hidden><input id="web-search" type="checkbox" checked> Web search</label>
       <label id="research-option" hidden><input id="deep-research" type="checkbox"
         aria-describedby="research-disclosure"> Deep Research</label>
-      <p id="research-disclosure" hidden></p>
-      <label for="prompt">Message</label>
-      <textarea id="prompt" name="prompt" rows="4" required maxlength="16384"></textarea>
-      <button id="send" type="submit" disabled>Send</button>
-      <button id="stop" type="button" disabled>Stop</button>
+      </div>
+    <details id="copy-project">
+      <summary>Copy messages to a Project</summary>
+      <label for="copy-destination">Destination</label>
+      <select id="copy-destination"></select>
+      <button id="copy-more" type="button" hidden>More Projects</button>
+      <button id="copy-preview" type="button">Preview selected messages</button>
+      <div id="copy-review"></div>
+    </details>
       <button id="delete" type="button" disabled>Delete conversation</button>
-    </form>
+    </details>
     <form id="search-preview" hidden>
       <label for="search-query">Search query</label>
       <input id="search-query" type="text" required maxlength="512" autocomplete="off">

@@ -14,6 +14,7 @@ from .job_ledger import JobLedger, encoded
 from .job_protocol import service_lock
 from .search_store import SearchStore
 from .research_store import ResearchStore
+from .art_storage import ArtStorage
 from .project_code import CodeAdmission
 from .projects import ProjectStore
 
@@ -65,7 +66,7 @@ def verify(directory):
     with closing(sqlite3.connect((directory / "conversations.sqlite").as_uri() + "?mode=ro", uri=True)) as db:
         if (db.execute("PRAGMA quick_check").fetchone()[0] != "ok"
                 or db.execute("PRAGMA foreign_key_check").fetchone() is not None
-                or db.execute("PRAGMA user_version").fetchone()[0] not in (0, 1, 2, 3, 4, 5, 6)):
+                or db.execute("PRAGMA user_version").fetchone()[0] not in (0, 1, 2, 3, 4, 5, 6, 7)):
             raise ValueError("Incompatible content checkpoint")
     return validated_key(directory / "inference.key")
 
@@ -135,6 +136,15 @@ def restore_stage(state, snapshot, target):
                               "WHERE name='project_tombstones' AND type='table'").fetchone():
                     db.execute("""INSERT OR IGNORE INTO content.project_tombstones
                                   SELECT id FROM live_content.project_tombstones""")
+                if db.execute("SELECT 1 FROM live_content.sqlite_schema "
+                              "WHERE name='project_receipts' AND type='table'").fetchone():
+                    # Older campaign deletes left a scoped success receipt after
+                    # erasing the Project, before campaign tombstones existed.
+                    db.execute("""INSERT OR IGNORE INTO content.project_tombstones
+                                  SELECT r.scope FROM live_content.project_receipts r
+                                  WHERE r.scope != '' AND r.reply = '{}'
+                                    AND NOT EXISTS (SELECT 1 FROM live_content.projects p
+                                                    WHERE p.id = r.scope)""")
             projects = ProjectStore(store)
             for (project,) in db.execute("""SELECT p.id FROM content.projects p
                                             JOIN content.project_tombstones t ON t.id=p.id""").fetchall():
@@ -142,6 +152,7 @@ def restore_stage(state, snapshot, target):
             SearchStore.invalidate(db)
             ResearchStore.invalidate(db)
             CodeAdmission.invalidate(db)
+            ArtStorage.invalidate(db)
             db.executemany("INSERT OR IGNORE INTO main.research_debits VALUES (?,?,?,?)", research_debits)
             db.executemany("INSERT OR IGNORE INTO main.search_debits VALUES (?,?,?)", live_debits)
             db.execute("DELETE FROM content.project_handout_approvals")
