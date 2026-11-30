@@ -65,6 +65,39 @@
         <button>Save entry</button>
       </form>
       <p id="source"></p>
+      <section id="code-tools" aria-labelledby="code-tools-heading" hidden>
+        <h3 id="code-tools-heading">Code checks</h3>
+        <form id="code-review-preview" hidden>
+          <label for="code-review-language">Review language</label>
+          <select id="code-review-language"></select>
+          <button>Preview code review</button>
+        </form>
+        <form id="code-test-preview" hidden>
+          <label for="code-language">Language</label>
+          <select id="code-language"></select>
+          <label for="code-test-entry">Test source</label>
+          <select id="code-test-entry" required></select>
+          <button>Preview test run</button>
+        </form>
+        <section id="code-confirm" aria-labelledby="code-confirm-heading" hidden>
+          <h4 id="code-confirm-heading">Confirm offline test run</h4>
+          <p id="code-intent"></p>
+          <h5>Source</h5><pre id="code-source-preview"></pre>
+          <div id="code-test-source"><h5>Test source</h5><pre id="code-test-source-preview"></pre></div>
+          <button id="code-start" type="button">Run tests</button>
+          <button id="code-dismiss" type="button">Back</button>
+        </section>
+        <p id="code-availability" role="status"></p>
+        <p id="code-status" role="status"></p>
+        <p id="code-run-revision"></p>
+        <button id="code-stop" type="button" hidden>Cancel run</button>
+        <pre id="code-output" aria-label="Test output" hidden></pre>
+        <ul id="code-findings" aria-label="Review findings"></ul>
+        <details id="code-history" hidden>
+          <summary>Recent code runs</summary>
+          <ul id="code-history-list"></ul>
+        </details>
+      </section>
       <details id="narration">
         <summary>Draft campaign material</summary>
         <form id="generate">

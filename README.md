@@ -107,6 +107,24 @@ Project narration is available only for modes with recorded evidence for the act
 
 Use `make projects-test` for portable checks. The isolated `make chat-acceptance` rehearsal also covers the Project browser flow. With the native writer stopped, use `backend.enroll project-backup --state-dir PATH --inference-key FILE --target NEW_DIRECTORY` to capture the matched ledger, content and digest key. Use `backend.enroll project-restore-stage --state-dir PATH --snapshot DIRECTORY --target NEW_DIRECTORY` to prepare a restore set. The staged set rotates the ledger incarnation and disables old grants, aliases and export approval. Verify it in isolation before replacing a live service's state. Keep backups private. Live deletion leaves earlier backup copies under the operator's retention policy.
 
+## Defensive review and offline tests
+
+Coding Projects offer **Code checks** for saved source excerpts when the
+corresponding language and Studio are qualified. Review checks the source
+statically on the Mini, then asks the qualified native coding model for
+findings tied to source lines. **Run tests** previews a second source entry
+containing ordinary Python or JavaScript tests. An explicit confirmation is
+required before the scheduler can reserve an offline Studio VM.
+
+The Mini controls both capabilities separately. Tests use an immutable guest,
+read-only per-run input media, and a separate completion channel. Browser
+history shows which source revision produced the result. Use the local
+operator socket to inspect or withdraw admission. [Spec 011 qualification and recovery](specs/011-local-code-review/quickstart.md)
+
+The first qualification passed with Flash Next on edge-a for both languages.
+Both Studios passed the offline guest tests. Installed admission uses an
+explicit per-language operator decision. [Qualification results](specs/011-local-code-review/tasks.md#qualification-evidence)
+
 ## Local model storage
 
 Keep approved model packs on every Studio assigned to serve them. Reuse the verified local files in subsequent trials and native inference. The runtime loads model weights in offline mode. Flash Next is pinned on both Studios at `~/Library/Application Support/fios/verified/2b879488493abdbcdc5f80ee549e643669cfa61ad842db7df79eecf3d6be1bcc/model`. The parent directory contains its SHA-256 file manifest and source revision. The paired Qwen3.5-397B pack has its own verified directory on both Studios.

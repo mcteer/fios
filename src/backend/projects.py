@@ -36,6 +36,10 @@ CREATE TABLE IF NOT EXISTS content.project_receipts (
 );
 """
 
+TOMBSTONES = """
+CREATE TABLE IF NOT EXISTS content.project_tombstones (id TEXT PRIMARY KEY);
+"""
+
 FIELDS = {
     "list": "before", "create": "key title kind", "rename": "project key title version",
     "settings": "project key preferences version", "delete": "project key version",
@@ -146,11 +150,9 @@ class ProjectStore:
         if project["version"] != integer(data["version"], 1, 2**63 - 1):
             raise Rejected("conflict", 409)
         if action == "delete":
-            for (conversation,) in db.execute("SELECT conversation FROM content.project_generations WHERE project=?",
-                                              (project["id"],)).fetchall():
-                self.chats.erase(db, conversation)
-            db.execute("DELETE FROM content.project_receipts WHERE owner=? AND scope=?", (owner, project["id"]))
-            db.execute("DELETE FROM content.projects WHERE id=?", (project["id"],))
+            # Restoring an older checkpoint must respect a later deletion of either kind of Project.
+            db.execute("INSERT INTO content.project_tombstones VALUES (?)", (project["id"],))
+            self.erase(db, project["id"])
             return {}
         if action == "rename":
             db.execute("UPDATE content.projects SET title=?,version=version+1 WHERE id=?",
@@ -163,6 +165,13 @@ class ProjectStore:
             db.execute("UPDATE content.projects SET settings=?,version=version+1 WHERE id=?",
                        (encoded(settings), project["id"]))
         return {"version": project["version"] + 1}
+
+    def erase(self, db, project):
+        for (conversation,) in db.execute("SELECT conversation FROM content.project_generations WHERE project=?",
+                                          (project,)).fetchall():
+            self.chats.erase(db, conversation)
+        db.execute("DELETE FROM content.project_receipts WHERE scope=?", (project,))
+        db.execute("DELETE FROM content.projects WHERE id=?", (project,))
 
     def save(self, db, project, data, *, source=None):
         title = bounded(data["title"], 320)
@@ -309,4 +318,9 @@ class ProjectStore:
             SELECT coalesce(sum(length(cast(g.context AS blob))+coalesce(length(g.review),0)+256),0)
             FROM content.project_generations g JOIN content.projects p ON g.project=p.id WHERE p.owner=?
         """, (owner,)).fetchone()[0]
-        return content + projects + receipts + approvals * 512 + generations
+        code_runs = db.execute("""
+            SELECT coalesce(sum(length(cast(r.intent AS blob))+length(cast(r.configuration AS blob))
+                +coalesce(length(cast(r.checked_result AS blob)),0)+r.reserved+256),0)
+            FROM content.project_code_runs r JOIN content.projects p ON r.project=p.id WHERE p.owner=?
+        """, (owner,)).fetchone()[0]
+        return content + projects + receipts + approvals * 512 + generations + code_runs

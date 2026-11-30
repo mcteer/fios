@@ -14,13 +14,14 @@ class InferenceWorker:
     """The transport supplies identity. The host runtime owns its process state."""
 
     def __init__(self, control, transfer, describe_capacity, runtime, *, paired_runtime=None, research_runtime=None,
-                 clock=time.monotonic, stopping=lambda: False):
+                 sandbox_runtime=None, clock=time.monotonic, stopping=lambda: False):
         self.control = control
         self.transfer = transfer
         self.describe_capacity = describe_capacity
         self.runtime = runtime
         self.paired_runtime = paired_runtime
         self.research_runtime = research_runtime
+        self.sandbox_runtime = sandbox_runtime
         self.clock = clock
         self.stopping = stopping
         self.resident = None
@@ -29,7 +30,8 @@ class InferenceWorker:
     def report(self):
         if self.paired_runtime:
             self.paired_runtime.check_budget()
-        return self.control("capacity", self.describe_capacity(self.resident))
+        data = self.describe_capacity(self.resident)
+        return self.control("capacity", data)
 
     def reconcile(self, offer):
         runtimes = [runtime for runtime in (self.runtime, self.paired_runtime, self.research_runtime)
@@ -38,11 +40,17 @@ class InferenceWorker:
             runtime.stop()
         if any(not runtime.quiescent() for runtime in runtimes):
             raise Rejected("cleanup_required", 409)
+        if offer.get("sandbox_cleanup") and self.sandbox_runtime is not None:
+            self.sandbox_runtime.reconcile()
+        if (offer.get("sandbox_cleanup") and self.sandbox_runtime is None
+                or self.sandbox_runtime is not None and not self.sandbox_runtime.quiescent()):
+            raise Rejected("cleanup_required", 409)
         self.resident = None
         sample = self.describe_capacity(None)
         self.control("capacity", sample)
         self.control("cleaned", {"challenge": offer["challenge"], "sequence": sample["sequence"],
-                                 "disposition": "quiescent"})
+                                 "disposition": "sandbox_quiescent"
+                                 if offer.get("sandbox_cleanup") else "quiescent"})
 
     def step(self):
         self.report()
@@ -55,7 +63,15 @@ class InferenceWorker:
             return
         if action == "prepare":
             grant = {key: offer[key] for key in ("epoch", "job", "generation", "grant")}
-            if "trial" in offer or "pair" in offer:
+            if "sandbox" in offer:
+                if (self.sandbox_runtime is None
+                        or self.sandbox_runtime.revision != offer["sandbox"]["artifact"]
+                        or not self.sandbox_runtime.quiescent()):
+                    raise Rejected("sandbox_unavailable", 409)
+            elif "defensive_review" in offer:
+                if not self.runtime or self.runtime.revision != offer["defensive_review"]:
+                    raise Rejected("profile_changed", 409)
+            elif "trial" in offer or "pair" in offer:
                 if not self.paired_runtime:
                     raise Rejected("profile_unavailable", 409)
                 self.paired_runtime.prepare(offer)
@@ -80,6 +96,9 @@ class InferenceWorker:
         start = {**offer, "remaining": offer["remaining"] - transit}
         if "job_remaining" in start:
             start["job_remaining"] -= transit
+        if "sandbox" in start or "defensive_review" in start:
+            self.execute_code(start, grant)
+            return
         try:
             self.execute(start, grant)
         except (OSError, ValueError, TimeoutError, SubprocessError) as error:
@@ -103,6 +122,106 @@ class InferenceWorker:
             except (OSError, ValueError):
                 # The next poll and cleanup challenge handle lost sessions.
                 pass
+
+    def execute_code(self, offer, grant):
+        from threading import Event
+        from backend.code_service import PAGE as SANDBOX_PAGE
+
+        fenced = Event()
+        next_renewal = self.clock() + 4
+        lease = self.clock() + offer["remaining"]
+        if self.clock() >= lease:
+            raise Rejected("fenced", 409)
+        is_review = "defensive_review" in offer
+        if is_review and (arm := getattr(self.runtime, "arm", None)) is not None:
+            arm()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            if is_review:
+                task = pool.submit(self.generate_defensive_review, offer, grant, fenced.is_set)
+            else:
+                task = pool.submit(self.sandbox_runtime.execute, offer, grant, self.transfer, fenced.is_set)
+            try:
+                while not task.done():
+                    if self.stopping() or self.clock() >= lease:
+                        raise Rejected("fenced", 409)
+                    try:
+                        task.result(timeout=min(0.5, max(0, lease - self.clock())))
+                    except TimeoutError:
+                        if self.clock() >= next_renewal and not task.done():
+                            self.report()
+                            sent = self.clock()
+                            lease = sent + self.control("renew", grant)["remaining"]
+                            next_renewal = sent + 4
+                if is_review:
+                    state, text, usage = task.result()
+                else:
+                    state, text = task.result()
+            finally:
+                fenced.set()
+                if is_review:
+                    self.runtime.stop()
+        if self.stopping() or self.clock() >= lease:
+            raise Rejected("fenced", 409)
+        if is_review and not self.runtime.quiescent():
+            raise Rejected("cleanup_required", 409)
+        raw = text.encode()
+        if len(raw) > 16 * 1024:
+            if is_review:
+                state = "partial"
+                raw = b""
+            else:
+                raise Rejected("too_large", 413)
+        frames = 0
+        for offset in range(0, len(raw), SANDBOX_PAGE):
+            self.transfer("sandbox-output", {**grant, "sequence": frames,
+                          "data": base64.b64encode(raw[offset:offset + SANDBOX_PAGE]).decode()})
+            frames += 1
+        outcome = {**grant, "frames": frames, "state": state}
+        operation = "code-review-finish" if is_review else "sandbox-finish"
+        if is_review:
+            outcome["usage"] = usage
+        self.report()
+        self.control("renew", grant)
+        # The separate publication checker can outlast the short native lease.
+        with ThreadPoolExecutor(max_workers=1) as publisher:
+            publication = publisher.submit(self.transfer, operation, outcome)
+            while not publication.done():
+                try:
+                    publication.result(timeout=3)
+                except TimeoutError:
+                    if publication.done():
+                        break
+                    if self.stopping():
+                        raise Rejected("fenced", 409)
+                    self.report()
+                    try:
+                        self.control("renew", grant)
+                    except Rejected:
+                        # Controller settlement can win the renewal race.
+                        publication.result(timeout=3)
+                        break
+            publication.result()
+
+    def generate_defensive_review(self, offer, grant, cancelled):
+        from .sandbox_runtime import fetch_input
+
+        try:
+            payload = fetch_input(grant, self.transfer)
+        except Rejected as error:
+            if error.reason == "static_scan_unavailable":
+                return "failed", "", None
+            raise
+        if (cancelled() or payload["model"] != offer["defensive_review"]
+                or self.runtime.revision != payload["model"]):
+            raise Rejected("fenced", 409)
+        deadline = self.clock() + offer["job_remaining"]
+        try:
+            answer, usage = self.runtime.generate(payload["model"], payload["messages"],
+                                                  payload["input_limit"], payload["output_limit"], deadline,
+                                                  reject_truncated=True, preserve_context=True)
+        except (OSError, ValueError, SubprocessError):
+            return "partial", "", None
+        return "complete", answer, usage
 
     def messages(self, grant, operation="prompt"):
         cursor = 0
@@ -311,6 +430,13 @@ def run_host(args, observe):
     if research_runtime and (args.node == "fios-core" or not args.remote
                              or research_runtime.profile_document["alias"] != RESEARCH_ALIAS):
         raise ValueError("Research requires a native Studio worker and research profile")
+    sandbox_runtime = None
+    if getattr(args, "sandbox_config", None):
+        if args.node == "fios-core" or not args.remote:
+            raise ValueError("Sandbox serving requires an enrolled Studio worker")
+        from .sandbox_runtime import SandboxRuntime
+
+        sandbox_runtime = SandboxRuntime(args.sandbox_config, args.runtime_state)
     if args.node == "fios-core":
         if args.inference_socket is None or args.remote:
             raise ValueError("Specify the Mini's private inference socket")
@@ -331,7 +457,8 @@ def run_host(args, observe):
         def transport(route, operation, data):
             request_timeout = 2
             if route == "inference":
-                request_timeout = 64 if paired_runtime and paired_runtime.large_stage else 13
+                request_timeout = (64 if operation in ("sandbox-input", "sandbox-finish", "code-review-finish")
+                                   or paired_runtime and paired_runtime.large_stage else 13)
             status, body = reporter.request("/v1/" + route + "/" + operation, data,
                                             timeout=request_timeout)
             response = json.loads(body)
@@ -366,6 +493,11 @@ def run_host(args, observe):
                               pressure=pressure)
                 if reporter is None:
                     result["memory_bytes"] = sample["memory_bytes"]
+                if reporter is not None and runtime and runtime.profile_document["alias"] == "coding":
+                    result["review_revision"] = runtime.revision
+                if sandbox_runtime:
+                    result["sandbox_revision"] = sandbox_runtime.revision
+                    result["sandbox_ready"] = sandbox_runtime.quiescent()
                 if research_runtime:
                     result["research_revision"] = research_runtime.revision
                     result["single_capable"] = runtime is not None
@@ -390,7 +522,8 @@ def run_host(args, observe):
                 return transport("inference", operation, {**data, **identity})
 
             worker = InferenceWorker(control, transfer, capacity, runtime, paired_runtime=paired_runtime,
-                                     research_runtime=research_runtime, stopping=stopping.is_set)
+                                     research_runtime=research_runtime, sandbox_runtime=sandbox_runtime,
+                                     stopping=stopping.is_set)
             while not stopping.is_set():
                 worker.step()
                 if last_reason is not None:

@@ -14,6 +14,8 @@ let handout = null;
 let writing = null;
 let writingRequest = null;
 let writingOptions = null;
+let codePreview = null;
+let codeView = null;
 
 async function api(action, data) {
   const response = await fetch("/api/v1/chat/project-" + action, {
@@ -47,6 +49,9 @@ function problem(error) {
     mode_unqualified: "The model is no longer qualified for this writing mode.",
     context_limit: "Required material is too long for this model. Shorten the brief or choose fewer sources.",
     ledger_changed: "The service was restored. Reopen the Project before retrying.",
+    preview_expired: "This preview expired. Preview the test run again before confirming.",
+    code_unavailable: "A qualified code service is unavailable.",
+    source_changed: "A source revision changed. Reopen the source and preview again.",
   };
   status.textContent = messages[error.message] ?? "The request could not be completed. You can retry.";
 }
@@ -136,6 +141,7 @@ function sessionField() {
 function editEntry(item) {
   entry = item;
   handout = null;
+  openCodeTools(item).catch(problem);
   byId("handout").hidden = !item;
   byId("handout-status").textContent = "";
   for (const id of ["handout-text", "approve-handout", "player-preview", "withdraw-handout"]) {
@@ -231,6 +237,8 @@ click("delete-project", async () => {
   await write("delete", { project: item.id, version: item.version });
   if (project === item) {
     project = null;
+    entry = null;
+    await openCodeTools(null);
     location.hash = "";
     byId("title").textContent = "Choose a Project";
     byId("workspace").hidden = true;
@@ -246,6 +254,225 @@ click("new-entry", async () => { editEntry(null); byId("entry-title").focus(); }
 byId("entry-kind").addEventListener("change", sessionField);
 loadProjects(null, /^#([0-9a-f]{32})$/.exec(location.hash)?.[1]).catch(problem);
 
+
+function codeStorage(view) {
+  return `fios.project-test.${view.project}.${view.entry}`;
+}
+
+async function openCodeTools(item) {
+  const view = project?.kind === "coding" && item?.kind === "source"
+    ? { project: project.id, entry: item.id, revision: item.revision }
+    : null;
+  codeView = view;
+  codePreview = null;
+  byId("code-tools").hidden = !view;
+  for (const id of ["code-review-preview", "code-test-preview", "code-confirm", "code-output", "code-stop", "code-history"]) byId(id).hidden = true;
+  byId("code-status").textContent = "";
+  byId("code-availability").textContent = "";
+  byId("code-run-revision").textContent = "";
+  byId("code-findings").replaceChildren();
+  if (!view) return;
+  const capacity = await api("code-capabilities", { project: view.project });
+  if (codeView !== view) return;
+  const saved = sessionStorage.getItem(codeStorage(view));
+  if (saved) {
+    const receipt = JSON.parse(saved);
+    if (receipt.job) watchCodeRun(view, receipt).catch(problem);
+    else if (receipt.intent?.source_head === view.revision) {
+      try {
+        const result = await api("code-status", {
+          project: view.project, key: receipt.key, incarnation: receipt.incarnation,
+        });
+        if (codeView !== view) return;
+        const job = { project: view.project, job: result.job, incarnation: receipt.incarnation };
+        sessionStorage.setItem(codeStorage(view), JSON.stringify(job));
+        watchCodeRun(view, job).catch(problem);
+      } catch (error) {
+        if (error.message !== "unknown_job") throw error;
+        if (codeView !== view) return;
+        Object.assign(view, { receipt });
+        byId("code-status").textContent = "The previous start response was lost. Reopen the preview to retry.";
+      }
+    }
+  }
+  const recent = await loadCodeHistory(view);
+  if (codeView !== view) return;
+  if (!saved && recent?.job) {
+    watchCodeRun(view, { project: view.project, job: recent.job, incarnation: recent.incarnation }).catch(problem);
+  }
+  byId("code-review-language").replaceChildren(...capacity.review.map(language =>
+    new Option(language === "python" ? "Python" : "JavaScript", language)));
+  byId("code-review-preview").hidden = !capacity.review.length;
+  if (!capacity.test.length) {
+    byId("code-availability").textContent = capacity.review.length
+      ? "Offline test runs are unavailable." : "Code review and offline test runs are unavailable.";
+    return;
+  }
+  byId("code-language").replaceChildren(...capacity.test.map(language =>
+    new Option(language === "python" ? "Python" : "JavaScript", language)));
+  const tests = [];
+  let before = null;
+  do {
+    const page = await api("entries", { project: view.project, before });
+    if (codeView !== view) return;
+    for (const candidate of page.items) {
+      if (candidate.kind === "source" && candidate.id !== view.entry) tests.push(new Option(candidate.title, candidate.id));
+    }
+    before = page.next;
+  } while (before);
+  if (!tests.length) {
+    byId("code-availability").textContent = "Save a second source excerpt with your tests.";
+    return;
+  }
+  byId("code-test-entry").replaceChildren(...tests);
+  byId("code-test-preview").hidden = false;
+}
+
+async function loadCodeHistory(view) {
+  const recent = await api("code-recent", { project: view.project, entry: view.entry });
+  if (codeView !== view) return null;
+  const list = byId("code-history-list");
+  list.replaceChildren();
+  for (const item of recent.items) {
+    const label = (item.action === "review" ? "Review" : "Tests") + " · Source revision " + item.revision;
+    appendChoice(list, label, () => watchCodeRun(view, {
+      project: view.project, job: item.job, incarnation: recent.incarnation,
+    }));
+  }
+  byId("code-history").hidden = !recent.items.length;
+  return recent;
+}
+
+async function showCodePreview(view, intent, test) {
+  const interrupted = view.receipt;
+  const reply = interrupted && JSON.stringify(intent) === JSON.stringify(interrupted.intent)
+    ? { ...interrupted, source: entry.body, test: test?.body }
+    : await api("code-preview", intent);
+  if (view !== codeView) return;
+  const review = intent.action === "review";
+  codePreview = { intent, incarnation: reply.incarnation, expiry: reply.expiry,
+                  preview: reply.preview, key: reply.key ?? crypto.randomUUID() };
+  byId("code-confirm-heading").textContent = review ? "Confirm private code review" : "Confirm offline test run";
+  byId("code-intent").textContent = review
+    ? `Source revision ${intent.source_head}. Static analysis and local model review.`
+    : `Source revision ${intent.source_head} and test revision ${intent.test_head}. One offline Studio VM. Tests have 30 seconds.`;
+  byId("code-source-preview").textContent = reply.source;
+  byId("code-test-source").hidden = review;
+  byId("code-test-source-preview").textContent = reply.test ?? "";
+  byId("code-start").textContent = review ? "Review code" : "Run tests";
+  byId("code-confirm").hidden = false;
+  byId("code-start").focus();
+}
+
+submit("code-test-preview", async () => {
+  const view = codeView;
+  if (!view) return;
+  const test = await api("read", { project: view.project, entry: byId("code-test-entry").value });
+  if (view !== codeView) return;
+  const intent = { project: view.project, source: view.entry, source_head: view.revision,
+                   test: test.id, test_head: test.revision, language: byId("code-language").value, action: "test" };
+  await showCodePreview(view, intent, test);
+});
+
+submit("code-review-preview", async () => {
+  const view = codeView;
+  if (!view) return;
+  const intent = { project: view.project, source: view.entry, source_head: view.revision,
+                   test: null, test_head: null, language: byId("code-review-language").value, action: "review" };
+  await showCodePreview(view, intent, null);
+});
+
+click("code-dismiss", async () => {
+  codePreview = null;
+  byId("code-confirm").hidden = true;
+});
+
+click("code-start", async () => {
+  const view = codeView;
+  const start = codePreview;
+  if (!view || !start || view.starting) return;
+  view.starting = true;
+  view.receipt = start;
+  byId("code-start").disabled = true;
+  sessionStorage.setItem(codeStorage(view), JSON.stringify(start));
+  try {
+    const { job } = await api(start.intent.action === "review" ? "code-start" : "test-start", start);
+    const receipt = { project: view.project, job, incarnation: start.incarnation };
+    sessionStorage.setItem(codeStorage(view), JSON.stringify(receipt));
+    if (codeView === view) {
+      codePreview = null;
+      byId("code-confirm").hidden = true;
+      watchCodeRun(view, receipt).catch(problem);
+    }
+  } catch (error) {
+    if (["preview_expired", "source_changed", "preview_changed", "ledger_changed"].includes(error.message)) {
+      sessionStorage.removeItem(codeStorage(view));
+      view.receipt = null;
+      if (codeView === view) {
+        codePreview = null;
+        byId("code-confirm").hidden = true;
+      }
+    }
+    throw error;
+  } finally {
+    view.starting = false;
+    byId("code-start").disabled = false;
+  }
+});
+
+async function watchCodeRun(view, receipt) {
+  view.job = receipt;
+  for (let polls = 0; polls < 150 && codeView === view && view.job === receipt; polls += 1) {
+    let result;
+    try {
+      result = await api("code-status", receipt);
+    } catch (error) {
+      if (codeView !== view || view.job !== receipt) return;
+      throw error;
+    }
+    if (codeView !== view || view.job !== receipt) return;
+    const labels = { queued: "Waiting for a Studio",
+                     running: result.action === "review" ? "Review running" : "Tests running", passed: "Tests passed",
+                     tests_failed: "Tests failed", no_tests: "No tests discovered", timed_out: "Tests timed out",
+                     cancelled: "Run cancelled", stale: "Run interrupted", infrastructure_failed: "Test service failed",
+                     complete: "Review complete", partial: "Partial review", withheld: "Review withheld",
+                     failed: "Review failed" };
+    byId("code-status").textContent = (labels[result.state] ?? result.state) +
+      (result.cleanup === "pending" && !["queued", "running"].includes(result.state) ? " · Confirming cleanup" : "");
+    byId("code-run-revision").textContent = "Source revision " + result.source_head +
+      (result.test_head ? " · Test revision " + result.test_head : "");
+    byId("code-output").textContent = result.result?.stdout ?? "";
+    byId("code-output").hidden = !result.result?.stdout;
+    const findings = byId("code-findings");
+    findings.replaceChildren();
+    for (const finding of result.result?.findings ?? []) {
+      const item = document.createElement("li");
+      const title = document.createElement("strong");
+      title.textContent = `${finding.severity} · ${finding.class} · lines ${finding.first}–${finding.last} · ${finding.origin}`;
+      item.append(title);
+      for (const value of [finding.risk, finding.correction, finding.regression]) {
+        const line = document.createElement("p");
+        line.textContent = value;
+        item.append(line);
+      }
+      findings.append(item);
+    }
+    if (result.state === "complete" && !result.result?.findings?.length) {
+      byId("code-status").textContent = "No findings from the configured static rules and local reviewer.";
+    }
+    const active = ["queued", "running"].includes(result.state);
+    byId("code-stop").hidden = !active;
+    if (!active && result.cleanup === "confirmed") {
+      await loadCodeHistory(view);
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+}
+
+click("code-stop", async () => {
+  if (codeView?.job) await api("code-stop", codeView.job);
+});
 
 function approvalStorage(selected) {
   return "fios.handout." + selected.project + "." + selected.entry;

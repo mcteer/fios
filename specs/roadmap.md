@@ -36,6 +36,11 @@ Reuse the live search provider. Let the model propose bounded searches and sourc
 
 Publish reports with claim-level sources, available publication dates, retrieval times, conflicting evidence and open questions. Use held-out fixtures to measure citation support, recency, coverage, latency and memory. Include search outages, cancellation and injected page instructions in qualification.
 
+## Local defensive code review and Studio sandbox tests
+
+[Spec 011](011-local-code-review/spec.md) takes up foundation milestone T012. Qualify defensive review of Python and JavaScript against labeled code and clean controls entirely on the cluster, starting with Flash Next. Offer ordinary tests as a separate, explicit action in a coding Project after per-Studio isolation qualification. [Implementation plan](011-local-code-review/plan.md) · [Tasks and release checks](011-local-code-review/tasks.md)
+
+
 ## Coding-harness access via API and MCP
 
 Deliver under [T014](001-platform-foundation/tasks.md#following-milestones). Validate on private ingress once scoped credentials are available. Public exposure remains the final release step.

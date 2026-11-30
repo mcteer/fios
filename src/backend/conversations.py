@@ -15,8 +15,11 @@ from .enrollment import Rejected, private_path
 from .job_ledger import KEY, encoded, identifier
 from .model_catalog import ALIASES, LARGE_ALIAS, LARGE_DEADLINE
 from .projects import ProjectStore, SCHEMA as PROJECT_SCHEMA
+from .projects import TOMBSTONES as PROJECT_TOMBSTONES
 from .project_handouts import SCHEMA as HANDOUT_SCHEMA
 from .project_generation import SCHEMA as GENERATION_SCHEMA
+from .project_code import SCHEMA as CODE_SCHEMA
+from .code_qualification import SCHEMA as CODE_QUALIFICATIONS
 
 from .search_store import SCHEMA as SEARCH_SCHEMA, SearchStore
 from .search_qualification import SCHEMA as SEARCH_QUALIFICATIONS
@@ -84,7 +87,7 @@ class ConversationStore:
         with closing(self.jobs.connect()) as db:
             self.attach(db)
             version = db.execute("PRAGMA content.user_version").fetchone()[0]
-            if version not in (0, 1, 2, 3, 4, 5):
+            if version not in (0, 1, 2, 3, 4, 5, 6):
                 raise ValueError("Unsupported content schema")
             db.executescript(SCHEMA)
             if version < 3:
@@ -92,7 +95,9 @@ class ConversationStore:
                                  + "PRAGMA content.user_version=3; COMMIT;")
 
             db.executescript("BEGIN IMMEDIATE;" + SEARCH_SCHEMA + SEARCH_QUALIFICATIONS
-                             + RESEARCH_SCHEMA + RESEARCH_QUALIFICATION + "PRAGMA content.user_version=5; COMMIT;")
+                             + RESEARCH_SCHEMA + RESEARCH_QUALIFICATION + CODE_SCHEMA + CODE_QUALIFICATIONS
+                             + PROJECT_TOMBSTONES
+                             + "PRAGMA content.user_version=6; COMMIT;")
 
     def attach(self, db):
         db.execute("ATTACH DATABASE ? AS content", (self.path.as_uri() + "?mode=rw",))
@@ -124,6 +129,14 @@ class ConversationStore:
     def reconcile(self, db):
         """Release inactive reservations before admitting more content."""
         incarnation = self.jobs.incarnation(db)
+        db.execute("""
+            UPDATE content.project_code_runs AS run
+            SET state=CASE WHEN j.state='cancelled' OR j.outcome='cancelled' THEN 'cancelled'
+                           ELSE 'stale' END, reserved=0
+            FROM main.jobs j
+            WHERE j.id=run.job AND run.state IN ('queued','running')
+              AND (run.incarnation!=? OR j.state NOT IN ('queued','preparing','running'))
+        """, (incarnation,))
         db.execute("""UPDATE content.search_attempts SET state='expired', prompt='', query=''
                       WHERE state='previewed' AND incarnation=? AND expires<=?""", (incarnation, self.jobs.wall()))
         db.execute("""

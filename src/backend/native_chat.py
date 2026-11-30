@@ -115,6 +115,21 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
         if action == "pair-status":
             return scheduler.pair_status()
         operation = action.removeprefix("project-") if project_action else None
+        from .code_service import ACTIONS as CODE_ACTIONS
+
+        if operation in CODE_ACTIONS:
+            if scheduler.code is None:
+                if operation == "code-capabilities" and data.keys() == {"project"}:
+                    with store.transaction(write=False) as db:
+                        projects.owned(db, owner, data["project"])
+                    return {"review": [], "test": []}
+                if operation == "code-recent" and data.keys() == {"project", "entry"}:
+                    with store.transaction(write=False) as db:
+                        projects.owned(db, owner, data["project"])
+                        projects.entry(db, data["project"], data["entry"])
+                    return {"job": None, "items": []}
+                raise Rejected("code_unavailable", 503)
+            return scheduler.code.handle(owner, operation, data)
         if operation in HANDOUT_ACTIONS:
             return handouts.handle(owner, operation, data, scheduler.dispatch.policy_revision)
         with scheduler.enrollment.lock, scheduler.jobs.transaction(write=False) as db:

@@ -169,6 +169,10 @@ def worker_operation(scheduler, operation, node, data, *, local_peer=False):
         required |= {"pressure"}
         if local_peer:
             required |= {"memory_bytes"}
+    if operation == "capacity" and not local_peer and "sandbox_revision" in data:
+        required.update(("sandbox_revision", "sandbox_ready"))
+    if operation == "capacity" and not local_peer and "review_revision" in data:
+        required.add("review_revision")
     version = data.get("version")
     pair_capable = type(version) is int and version in (2, 3, 5, 6) and not local_peer and scheduler.catalog is not None
     large_capable = pair_capable and version in (3, 6)
@@ -207,7 +211,8 @@ def worker_operation(scheduler, operation, node, data, *, local_peer=False):
                                              data.get("receipt"), data.get("release_receipt"))
         dispatch = getattr(scheduler, "dispatch", None)
         transaction = (dispatch.conversations.transaction if dispatch is not None
-                       and (operation == "finish" or (pair_capable and operation == "poll"))
+                       and (scheduler.code is not None or operation == "finish"
+                            or (pair_capable and operation == "poll"))
                        else scheduler.jobs.transaction)
         with transaction() as db:
             if operation == "poll":

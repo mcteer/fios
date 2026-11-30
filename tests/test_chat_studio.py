@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 from pathlib import Path
 import ssl
 import tempfile
@@ -93,6 +94,311 @@ class StudioChatTests(unittest.TestCase):
     def capacity(self, sequence):
         return dict(sequence=sequence, sampled_at=self.now, available_bytes=1000,
                     resident_revision=None, pressure="normal")
+
+    def test_sandbox_project_operator_enforces_identity_evidence_and_sequence(self):
+        import socket
+        from backend.code_service import CodeService
+        from backend.enroll import admin_handler, command
+
+        code = self.scheduler.code = CodeService(self.scheduler, {
+            "slot": "studio-a", "artifact": "f" * 64, "minimum_bytes": 512 * 1024**2,
+        })
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp")))
+        for uid, filename in ((os.geteuid(), "operator"), (os.geteuid() + 1, "denied")):
+            listener = Listener(str(root / filename),
+                                admin_handler(self.ledger, None, None, uid, self.scheduler),
+                                family=socket.AF_UNIX).start()
+            self.addCleanup(listener.close)
+
+        report = dict(capability="test", profile=code.profile, language="python",
+                      verb="pass", expected=None, evidence="a" * 64,
+                      checks=dict.fromkeys(("read_only", "offline", "privilege", "separate_completion",
+                                            "disk_and_output", "resource_limits", "cancellation",
+                                            "deadline", "restart", "disposal"), True))
+        request = dict(action="sandbox-operator-decide", report=report)
+        self.assertEqual(command(root / "denied", request), {"ok": False, "reason": "identity"})
+
+        def decide(**fields):
+            return command(root / "operator", dict(request, report={**report, **fields}))
+
+        self.assertEqual(decide(profile="e" * 64)["reason"], "invalid_evidence")
+        self.assertEqual(decide(checks={})["reason"], "invalid_evidence")
+        passed = decide()["sequence"]
+        self.assertEqual(decide()["reason"], "qualification_changed")
+        promoted = decide(verb="promote", expected=passed, evidence=None, checks=None)["sequence"]
+        status = command(root / "operator", {"action": "sandbox-operator-status"})
+        self.assertEqual(status["decisions"]["test"]["python"]["qualification"], promoted)
+        self.assertIsNone(status["decisions"]["test"]["javascript"])
+        self.assertTrue(decide(verb="withdraw", expected=promoted, evidence=None, checks=None)["ok"])
+
+    def test_sandbox_project_executes_and_keeps_hold_until_worker_proves_cleanup(self):
+        from unittest.mock import patch
+        from backend.code_qualification import decision
+        from backend.code_service import CodeService, GRANT
+        from backend.operations import Operations
+
+        self.scheduler.cancel("owner", self.job)
+        self.memory_bytes = 2 * 1024**3
+        for reporter in self.clients.values():
+            self.assertTrue(reporter.report(self.observe))
+        first, second = self.clients
+        native = None
+        if runtime_config := os.environ.get("FIOS_SANDBOX_NATIVE_TEST"):
+            from agent.sandbox_runtime import SandboxRuntime
+
+            journal = Path(self.enterContext(tempfile.TemporaryDirectory()))
+            native = SandboxRuntime(runtime_config, journal)
+        artifact = native.revision if native else "f" * 64
+        service = CodeService(self.scheduler, {"slot": first, "artifact": artifact,
+                                               "minimum_bytes": 512 * 1024**2})
+        self.scheduler.code = service
+        store = service.projects
+        project = store.handle("owner", "create", dict(title="Experiment", key="project", kind="coding"), None)["id"]
+        source, test = (store.handle("owner", "save", dict(
+            project=project, key=f"entry-{i}", entry=None, parent=None, title=f"Entry {i}",
+            body=body, kind="source", session=None), None)
+            for i, body in enumerate(("value = 2", "assert value == 2") if native is None else (
+                "value = 2", "import unittest\nfrom source import value\n"
+                "class Test(unittest.TestCase):\n    def test_value(self): self.assertEqual(value, 2)\n")))
+
+        intent = dict(project=project, source=source["entry"], source_head=source["revision"],
+                      test=test["entry"], test_head=test["revision"], language="python", action="test")
+        with self.assertRaisesRegex(Rejected, "code_unavailable"):
+            service.handle("owner", "code-preview", intent)
+        with self.store.transaction() as db:
+            key = (self.jobs.context(), "test", "python", service.profile)
+            passed = decision(db, *key, "pass", None, "a" * 64)
+            decision(db, *key, "promote", passed)
+
+        proof = service.handle("owner", "code-preview", intent)
+        request = dict(intent=intent, key="try", **{key: proof[key] for key in ("incarnation", "expiry", "preview")})
+        job = service.handle("owner", "test-start", request)["job"]
+        capacity = dict(self.capacity(1), available_bytes=1024**3, sandbox_ready=True, sandbox_revision=artifact)
+        self.call(second, "jobs", "capacity", capacity)
+        self.assertEqual(self.call(second, "jobs", "poll", {})["action"], "wait")
+        self.assertFalse(service.operator()["worker_ready"]["test"])
+
+        self.call(first, "jobs", "capacity", {**capacity, "sandbox_ready": False})
+        self.assertEqual(self.call(first, "jobs", "poll", {})["action"], "wait")
+        self.call(first, "jobs", "capacity", {**capacity, "sequence": 2})
+        self.assertTrue(service.operator()["worker_ready"]["test"])
+        with self.store.transaction() as db:
+            assignment = json.loads(self.jobs.owned(db, "owner", job)["intent"])
+            with patch.dict(self.scheduler.capacity[first], expires=self.elapsed - 1):
+                self.assertEqual(self.scheduler.eligible(db, assignment), [])
+            operations = Operations(self.jobs)
+            operations.initialize_tables(db)
+            with patch.object(self.scheduler, "operations", operations):
+                db.execute("INSERT INTO operation_hosts VALUES (?,1,1,?)", (first, self.now))
+                self.assertEqual(self.scheduler.eligible(db, assignment), [])
+                db.execute("DELETE FROM operation_hosts WHERE host=?", (first,))
+            # Paired work uses these same exclusive holds on both Studios.
+            db.executemany("INSERT INTO holds(slot,job,kind) VALUES (?,?,'cleanup')",
+                           ((slot, self.job) for slot in (first, second)))
+            self.assertEqual(self.scheduler.eligible(db, assignment), [])
+            db.execute("DELETE FROM holds WHERE job=?", (self.job,))
+            self.assertEqual(self.scheduler.eligible(db, assignment), [first])
+        offer = self.call(first, "jobs", "poll", {})
+        grant = {name: offer[name] for name in GRANT}
+        self.assertEqual(offer["job"], job)
+        self.call(first, "jobs", "ready", grant)
+        with self.assertRaisesRegex(Rejected, "fenced"):
+            self.call(second, "inference", "sandbox-input", {**grant, "cursor": 0})
+        payload = self.call(first, "inference", "sandbox-input", {**grant, "cursor": 0})
+        self.assertIn("assert" if native is None else "assertEqual",
+                      json.loads(base64.b64decode(payload["data"]))["test"])
+        if native:
+            started = self.call(first, "jobs", "poll", {})
+
+            def control(action, data):
+                return self.call(first, "jobs", action, data)
+
+            def transfer(action, data):
+                return self.call(first, "inference", action, data)
+
+            sequence = 2
+
+            def sample(_resident):
+                nonlocal sequence
+                sequence += 1
+                return {**capacity, "sequence": sequence, "sandbox_ready": native.quiescent()}
+
+            worker = InferenceWorker(control, transfer, sample, None, sandbox_runtime=native)
+            worker.execute_code(started, grant)
+            query = dict(project=project, job=job, incarnation=request["incarnation"])
+            self.assertEqual(service.handle("owner", "code-status", query)["state"], "passed")
+            self.assertTrue(native.quiescent())
+            self.assertEqual(self.call(first, "jobs", "poll", {})["sandbox_cleanup"], job)
+            worker.step()
+            self.assertEqual(service.handle("owner", "code-status", query)["cleanup"], "confirmed")
+            return
+        self.call(first, "inference", "sandbox-output", {
+            **grant, "sequence": 0, "data": base64.b64encode(b"password=fixture-secret\nFinished\n").decode()})
+        self.call(first, "inference", "sandbox-finish", {**grant, "state": "passed", "frames": 1})
+        query = dict(project=project, job=job, incarnation=request["incarnation"])
+        status = service.handle("owner", "code-status", query)
+        self.assertEqual(status["state"], "passed")
+        self.assertEqual(status["cleanup"], "pending")
+        self.assertEqual(status["result"]["stdout"], "password=[redacted]\nFinished\n")
+        with self.assertRaisesRegex(Rejected, "unknown_project"):
+            service.handle("other", "code-status", query)
+        with self.assertRaisesRegex(Rejected, "unknown_project"):
+            service.handle("other", "code-stop", query)
+        receipt = dict(project=project, key=request["key"], incarnation=request["incarnation"])
+        self.assertEqual(service.handle("owner", "code-status", receipt)["job"], job)
+        with self.assertRaisesRegex(Rejected, "unknown_project"):
+            service.handle("other", "code-status", receipt)
+
+        challenge = self.call(first, "jobs", "poll", {})
+        self.assertEqual(challenge["sandbox_cleanup"], job)
+        self.call(first, "jobs", "capacity", {**capacity, "sequence": 3})
+        cleaned = dict(challenge=challenge["challenge"], sequence=3, disposition="quiescent")
+        with self.assertRaisesRegex(Rejected, "cleanup_required"):
+            self.call(first, "jobs", "cleaned", cleaned)
+        self.call(first, "jobs", "cleaned", {**cleaned, "disposition": "sandbox_quiescent"})
+        self.assertEqual(service.handle("owner", "code-status", query)["cleanup"], "confirmed")
+        self.assertEqual(service.handle("owner", "test-start", request)["job"], job)
+
+        lost = service.handle("owner", "test-start", {**request, "key": "lost-job"})["job"]
+        offer = self.call(first, "jobs", "poll", {})
+        self.assertEqual(offer["job"], lost)
+        grant = {name: offer[name] for name in GRANT}
+        self.call(first, "jobs", "ready", grant)
+        self.call(first, "inference", "sandbox-input", {**grant, "cursor": 0})
+        self.elapsed += 16
+        late_status, late = self.request(first, "inference", "sandbox-finish",
+                                        {**grant, "state": "passed", "frames": 0})
+        self.assertEqual((late_status, late["reason"]), (409, "fenced"))
+        changed = service.handle("owner", "code-status", {**query, "job": lost})
+        self.assertEqual((changed["state"], changed["cleanup"]), ("stale", "pending"))
+        self.assertEqual(self.call(first, "jobs", "poll", {})["sandbox_cleanup"], lost)
+
+    def test_defensive_review_uses_native_model_and_publishes_checked_findings(self):
+        from unittest.mock import Mock, patch
+        from agent.code_review import ReviewOutputError
+        from backend.code_qualification import decision
+        from backend.code_service import CodeService
+
+        self.scheduler.cancel("owner", self.job)
+        self.scheduler.dispatch.policy_revision = "d" * 64
+        self.memory_bytes = 2 * 1024**3
+        first = next(iter(self.clients))
+        self.assertTrue(self.clients[first].report(self.observe))
+        with self.jobs.transaction(write=False) as db:
+            revision = self.catalog.active(db, "coding")["revision"]
+        service = CodeService(self.scheduler, dict(slot=first, artifact="f" * 64, minimum_bytes=512 * 1024**2,
+                                                   review={"model": revision, "scanner": "sha256:" + "b" * 64}))
+        self.scheduler.code = service
+        store = service.projects
+        project = store.handle("owner", "create", dict(title="Review", key="project", kind="coding"), None)["id"]
+        source = store.handle("owner", "save", dict(
+            project=project, key="source", entry=None, parent=None, title="Source",
+            body="value = 2", kind="source", session=None), None)
+        intent = dict(project=project, source=source["entry"], source_head=source["revision"],
+                      test=None, test_head=None, language="python", action="review")
+        with self.store.transaction() as db:
+            key = (self.jobs.incarnation(db), "review", "python", service.review_profiles["python"])
+            passed = decision(db, *key, "pass", None, "a" * 64)
+            decision(db, *key, "promote", passed)
+        proof = service.handle("owner", "code-preview", intent)
+        job = service.handle("owner", "code-start", dict(intent=intent, key="review", **{
+            key: proof[key] for key in ("incarnation", "expiry", "preview")}))["job"]
+
+        test = self
+        def control(action, data):
+            return test.call(first, "jobs", action, data)
+
+        def transfer(action, data):
+            return test.call(first, "inference", action, data)
+
+        seq = 0
+        def capacity(_resident):
+            nonlocal seq
+            seq += 1
+            return {**self.capacity(seq), "review_revision": revision}
+
+        class Runtime:
+            def generate(self, candidate, messages, input_limit, output_limit, deadline, **settings):
+                test.assertEqual(candidate, revision)
+                test.assertIn("value = 2", messages[-1]["content"])
+                test.assertTrue(settings["preserve_context"])
+                return json.dumps([{
+                    "class": "input-validation", "severity": "medium", "first": 1, "last": 1,
+                    "risk": "Fixture observation", "correction": "Check input", "regression": "Exercise bounds",
+                }]), {}
+
+            def stop(self):
+                pass
+
+            def quiescent(self):
+                return True
+
+        runtime = Runtime()
+        runtime.revision = revision
+        worker = InferenceWorker(control, transfer, capacity, runtime)
+        with patch("backend.code_service.scan", return_value=[]) as scanner:
+            worker.step()
+        scanner.assert_called_once_with("sha256:" + "b" * 64, "python", "value = 2")
+        result = service.handle("owner", "code-status", dict(project=project, job=job,
+                                                             incarnation=proof["incarnation"]))
+        self.assertEqual(result["state"], "complete")
+        self.assertEqual(result["result"]["findings"][0]["origin"], "model")
+        self.assertEqual(result["cleanup"], "pending")
+        worker.step()
+        self.assertFalse(service.operator()["decisions"]["test"]["python"])
+
+        def publish_fixture(key):
+            self.elapsed += 11
+            self.assertTrue(self.clients[first].report(self.observe))
+            proof = service.handle("owner", "code-preview", intent)
+            job = service.handle("owner", "code-start", dict(intent=intent, key=key, **{
+                field: proof[field] for field in ("incarnation", "expiry", "preview")}))["job"]
+            worker.step()
+            worker.step()
+            return service.handle("owner", "code-status", dict(
+                project=project, job=job, incarnation=proof["incarnation"]))
+
+        # Static failures must never dispatch the source to the model.
+        with patch("backend.code_service.scan", side_effect=ReviewOutputError()), patch.object(
+                runtime, "generate") as decoder:
+            self.assertEqual(publish_fixture("unavailable-scanner")["state"], "failed")
+            decoder.assert_not_called()
+
+        with patch("backend.code_service.scan", return_value=[]), patch.object(
+                runtime, "generate", return_value=("Malformed report", {})):
+            good = self.scheduler.dispatch.checker = Mock(return_value=True)
+            result = publish_fixture("partial-report")
+            self.assertEqual((result["state"], result["result"]),
+                             ("partial", {"findings": [], "partial": True}))
+            self.assertEqual(json.loads(good.call_args.args[1])["answer"], result["result"])
+            good.return_value = False
+            result = publish_fixture("withheld-report")
+            self.assertEqual((result["state"], result["result"]), ("withheld", None))
+            good.side_effect = OSError("checker unavailable")
+            result = publish_fixture("checker-unavailable")
+            self.assertEqual((result["state"], result["result"]), ("failed", None))
+
+        # The checker runs outside the enrollment lock. A withdrawal that
+        # lands during that wait must win over the checked result.
+        changed = service.handle("owner", "code-preview", intent)
+        second = service.handle("owner", "code-start", dict(intent=intent, key="withdraw-case", **{
+            key: changed[key] for key in ("incarnation", "expiry", "preview")}))["job"]
+
+        def revoke(_purpose, _text, _revision):
+            with self.scheduler.enrollment.lock, self.store.transaction() as db:
+                decision(db, *key, "withdraw", passed + 1)
+            self.scheduler.sweep()
+            return True
+
+        self.scheduler.dispatch.checker = revoke
+        with patch("backend.code_service.scan", return_value=[]), self.assertRaisesRegex(Rejected, "fenced"):
+            worker.step()
+        result = service.handle("owner", "code-status", dict(project=project, job=second,
+                                                             incarnation=proof["incarnation"]))
+        self.assertEqual(result["state"], "stale")
+        self.assertIsNone(result["result"])
+        self.assertEqual(result["cleanup"], "pending")
+        worker.step()
 
     def test_research_requires_exact_native_revision_and_ignores_ordinary_workers(self):
         self.scheduler.cancel("owner", self.job)

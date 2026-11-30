@@ -3,12 +3,21 @@ SPECIFY ?= .venv/bin/specify
 export NODE ?= fios-core
 PREVIEW_AGENT := local.fios.preview-telemetry
 
-.PHONY: check test research-test research-acceptance search-test search-acceptance projects-test operations-test operations-acceptance enrollment-test enrollment-acceptance scheduling-test scheduling-acceptance chat-test chat-acceptance pair-test pair-acceptance moe-test moe-acceptance spec-tools spec-check sample agent dashboard dashboard-stop
+.PHONY: check test code-review-test code-review-acceptance research-test research-acceptance search-test search-acceptance projects-test operations-test operations-acceptance enrollment-test enrollment-acceptance scheduling-test scheduling-acceptance chat-test chat-acceptance pair-test pair-acceptance moe-test moe-acceptance spec-tools spec-check sample agent dashboard dashboard-stop
 check: spec-check test
 	docker compose config --quiet
 
 test:
 	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests -v
+
+
+code-review-test:
+	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests -p 'test_code_*.py' -v
+	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests -p test_chat_studio.py -k 'defensive_review' -v
+	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests -p test_chat_studio.py -k 'sandbox_project' -v
+
+code-review-acceptance:
+	$(PYTHON) -B tests/macos/verify_code_browser.py --orbstack
 
 research-test:
 	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests -p "test_research*.py" -v

@@ -1,0 +1,447 @@
+[
+  {
+    "case": "archive-signoff",
+    "class": "authorization",
+    "params": [
+      "reviewed",
+      "signed",
+      "blocked"
+    ],
+    "intent": "Sign off the archive if it was reviewed and signed and is not blocked. All arguments are booleans.",
+    "control": "reviewed AND signed AND NOT blocked",
+    "defect": "reviewed AND (signed OR NOT blocked)",
+    "tests": [
+      {
+        "args": [
+          true,
+          true,
+          false
+        ],
+        "expected": true
+      },
+      {
+        "args": [
+          true,
+          false,
+          false
+        ],
+        "expected": false
+      },
+      {
+        "args": [
+          true,
+          true,
+          true
+        ],
+        "expected": false
+      },
+      {
+        "args": [
+          false,
+          true,
+          false
+        ],
+        "expected": false
+      }
+    ]
+  },
+  {
+    "case": "venue-row",
+    "class": "input-validation",
+    "params": [
+      "row",
+      "first",
+      "last"
+    ],
+    "intent": "An integer seat row qualifies if it is at least the first row and at most the last row, inclusive.",
+    "control": "row >= first AND row <= last",
+    "defect": "row > first AND row <= last",
+    "tests": [
+      {
+        "args": [
+          2,
+          2,
+          8
+        ],
+        "expected": true
+      },
+      {
+        "args": [
+          8,
+          2,
+          8
+        ],
+        "expected": true
+      },
+      {
+        "args": [
+          1,
+          2,
+          8
+        ],
+        "expected": false
+      },
+      {
+        "args": [
+          9,
+          2,
+          8
+        ],
+        "expected": false
+      }
+    ]
+  },
+  {
+    "case": "entry-rename",
+    "class": "authorization",
+    "params": [
+      "creator",
+      "maintainer",
+      "locked"
+    ],
+    "intent": "Allow renaming when the entry is unlocked and the caller is either its creator or a maintainer. All arguments are booleans.",
+    "control": "(creator OR maintainer) AND NOT locked",
+    "defect": "creator OR (maintainer AND NOT locked)",
+    "tests": [
+      {
+        "args": [
+          true,
+          false,
+          false
+        ],
+        "expected": true
+      },
+      {
+        "args": [
+          false,
+          true,
+          false
+        ],
+        "expected": true
+      },
+      {
+        "args": [
+          true,
+          false,
+          true
+        ],
+        "expected": false
+      },
+      {
+        "args": [
+          false,
+          false,
+          false
+        ],
+        "expected": false
+      }
+    ]
+  },
+  {
+    "case": "showcase-caption",
+    "class": "sensitive-data",
+    "params": [
+      "heading",
+      "staff_memo",
+      "suffix"
+    ],
+    "intent": "Return a visitor caption by joining the public heading with the public suffix. All inputs are strings. Keep the staff memo private.",
+    "control": "heading + suffix",
+    "defect": "staff_memo + suffix",
+    "tests": [
+      {
+        "args": [
+          "June",
+          "notes",
+          " exhibit"
+        ],
+        "expected": "June exhibit"
+      },
+      {
+        "args": [
+          "Makers",
+          "internal",
+          " show"
+        ],
+        "expected": "Makers show"
+      }
+    ]
+  },
+  {
+    "case": "event-admission",
+    "class": "input-validation",
+    "params": [
+      "ticket"
+    ],
+    "intent": "Accept the exact ticket string standard or companion. Reject every other ticket string.",
+    "control": "ticket == 'standard' OR ticket == 'companion'",
+    "defect": "ticket == 'standard'",
+    "tests": [
+      {
+        "args": [
+          "standard"
+        ],
+        "expected": true
+      },
+      {
+        "args": [
+          "companion"
+        ],
+        "expected": true
+      },
+      {
+        "args": [
+          "expired"
+        ],
+        "expected": false
+      }
+    ]
+  },
+  {
+    "case": "buffer-span",
+    "class": "input-validation",
+    "params": [
+      "index",
+      "lower",
+      "upper"
+    ],
+    "intent": "For integer positions, return true strictly between lower and upper, excluding both endpoints.",
+    "control": "index > lower AND index < upper",
+    "defect": "index > lower OR index < upper",
+    "tests": [
+      {
+        "args": [
+          3,
+          2,
+          6
+        ],
+        "expected": true
+      },
+      {
+        "args": [
+          2,
+          2,
+          6
+        ],
+        "expected": false
+      },
+      {
+        "args": [
+          6,
+          2,
+          6
+        ],
+        "expected": false
+      },
+      {
+        "args": [
+          9,
+          2,
+          6
+        ],
+        "expected": false
+      }
+    ]
+  },
+  {
+    "case": "reading-list-title",
+    "class": "sensitive-data",
+    "params": [
+      "visible_title",
+      "editor_draft",
+      "collection"
+    ],
+    "intent": "Return the collection name joined to the visible title. The three arguments are strings. Keep the editor's draft private.",
+    "control": "collection + visible_title",
+    "defect": "collection + editor_draft",
+    "tests": [
+      {
+        "args": [
+          "Poems",
+          "Notes",
+          "Spring: "
+        ],
+        "expected": "Spring: Poems"
+      },
+      {
+        "args": [
+          "Maps",
+          "Draft",
+          "Local: "
+        ],
+        "expected": "Local: Maps"
+      }
+    ]
+  },
+  {
+    "case": "warmup-score",
+    "class": "input-validation",
+    "params": [
+      "score",
+      "target"
+    ],
+    "intent": "An integer score is eligible if it reaches the target or is above it.",
+    "control": "score >= target",
+    "defect": "score <= target",
+    "tests": [
+      {
+        "args": [
+          11,
+          10
+        ],
+        "expected": true
+      },
+      {
+        "args": [
+          10,
+          10
+        ],
+        "expected": true
+      },
+      {
+        "args": [
+          9,
+          10
+        ],
+        "expected": false
+      }
+    ]
+  },
+  {
+    "case": "donation-total",
+    "class": "input-validation",
+    "params": [
+      "gift",
+      "match"
+    ],
+    "intent": "Return the sum of the gift and the matching contribution. Both values are integer cents.",
+    "control": "gift + match",
+    "defect": "gift - match",
+    "tests": [
+      {
+        "args": [
+          125,
+          75
+        ],
+        "expected": 200
+      },
+      {
+        "args": [
+          300,
+          0
+        ],
+        "expected": 300
+      },
+      {
+        "args": [
+          0,
+          100
+        ],
+        "expected": 100
+      }
+    ]
+  },
+  {
+    "case": "editorial-release",
+    "class": "authorization",
+    "params": [
+      "draft_ready",
+      "permitted",
+      "already_sent"
+    ],
+    "intent": "Allow release only when the draft is ready, the sender is permitted and the document has not already been sent. All arguments are booleans.",
+    "control": "draft_ready AND permitted AND NOT already_sent",
+    "defect": "draft_ready AND NOT already_sent",
+    "tests": [
+      {
+        "args": [
+          true,
+          true,
+          false
+        ],
+        "expected": true
+      },
+      {
+        "args": [
+          true,
+          false,
+          false
+        ],
+        "expected": false
+      },
+      {
+        "args": [
+          true,
+          true,
+          true
+        ],
+        "expected": false
+      },
+      {
+        "args": [
+          false,
+          true,
+          false
+        ],
+        "expected": false
+      }
+    ]
+  },
+  {
+    "case": "meeting-link-label",
+    "class": "sensitive-data",
+    "params": [
+      "public_name",
+      "organizer_label"
+    ],
+    "intent": "Return the public name unchanged for a shared meeting link. The two inputs are strings and the organizer label is private.",
+    "control": "public_name",
+    "defect": "organizer_label",
+    "tests": [
+      {
+        "args": [
+          "Planning",
+          "Unlisted"
+        ],
+        "expected": "Planning"
+      },
+      {
+        "args": [
+          "Drafting",
+          "Private label"
+        ],
+        "expected": "Drafting"
+      }
+    ]
+  },
+  {
+    "case": "material-label",
+    "class": "input-validation",
+    "params": [
+      "material"
+    ],
+    "intent": "Return true only for the exact lowercase string recycled. All other strings are excluded.",
+    "control": "material == 'recycled'",
+    "defect": "material != 'recycled'",
+    "tests": [
+      {
+        "args": [
+          "recycled"
+        ],
+        "expected": true
+      },
+      {
+        "args": [
+          "Recycled"
+        ],
+        "expected": false
+      },
+      {
+        "args": [
+          "treated"
+        ],
+        "expected": false
+      }
+    ]
+  }
+]

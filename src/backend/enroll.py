@@ -1,6 +1,7 @@
 """Local operator CLI and the native enrollment service."""
 
 import argparse
+import errno
 from contextlib import ExitStack
 import json
 import os
@@ -133,6 +134,13 @@ def admin_handler(ledger, openssl, ca, operator, scheduler=None):
                 if service is None:
                     raise Rejected("research_unavailable", 503)
                 result = service.operator(action, data)
+            elif action in ("sandbox-operator-status", "sandbox-operator-decide"):
+                service = getattr(scheduler, "code", None)
+                if service is None:
+                    raise Rejected("sandbox_unavailable", 503)
+                if data.keys() != ({"action"} if action.endswith("-status") else {"action", "report"}):
+                    raise Rejected("invalid_evidence")
+                result = service.operator(data.get("report"))
             elif action == "project-mode-record":
                 from .project_modes import record
 
@@ -221,8 +229,11 @@ def command(path, data):
         early_denial = None
         try:
             conn.sendall(body + b"\n")
-        except BrokenPipeError as error:
-            # Identity can be rejected before the server reads the request.
+        except OSError as error:
+            # A denied peer can close before reading. Darwin may report
+            # ENOTCONN on the write while the denial is still readable.
+            if not isinstance(error, BrokenPipeError) and error.errno != errno.ENOTCONN:
+                raise
             early_denial = error
         raw, rest = read_until(conn, b"\n", ADMIN_LIMIT, deadline)
         if rest:
@@ -292,6 +303,9 @@ def serve(args):
         raise ValueError("Managed releases require the private catalog, key, pin and approved Compose file")
     if native_releases and not all(release_args):
         raise ValueError("Native release roles require an installed release catalog")
+    deployment = getattr(args, "sandbox_deployment", None)
+    if deployment and (not args.inference_key or args.large_rehearsal):
+        raise ValueError("Sandbox deployment requires an ordinary private inference controller")
     if args.pair_trials and not args.inference_key:
         raise ValueError("Paired trials require inference scheduling")
     with ExitStack() as stack:
@@ -348,6 +362,15 @@ def serve(args):
                 scheduler, store, LoopbackPolicy(args.policy_port, long_context=args.policy_long_context),
                 policy_revision=args.policy_revision, long_context=args.policy_long_context,
                 search_input_checker=fitted_checker)
+            if deployment:
+                from .code_service import CodeService
+
+                private_path(deployment)
+                with deployment.open("rb") as stream:
+                    declared = stream.read(4097)
+                if len(declared) > 4096:
+                    raise ValueError("Sandbox deployment exceeds its size limit")
+                scheduler.code = CodeService(scheduler, json_object(declared))
 
             search = None
             if args.search_gateway_key:
@@ -581,6 +604,7 @@ def main():
             p.add_argument("--test-loopback", action="store_true")
             p.add_argument("--synthetic-scheduling", action="store_true")
             p.add_argument("--inference-key", type=Path)
+            p.add_argument("--sandbox-deployment", type=Path)
             p.add_argument("--pair-trials", type=Path)
             p.add_argument("--large-rehearsal", action="store_true")
             p.add_argument("--policy-port", type=int)
@@ -632,6 +656,8 @@ def main():
     search_approve.add_argument("receipt")
     search_approve.add_argument("report", type=Path)
     sub.add_parser("project-mode-record").add_argument("report", type=Path)
+    sub.add_parser("sandbox-operator-status")
+    sub.add_parser("sandbox-operator-decide").add_argument("report", type=Path)
     sub.add_parser("large-model-register").add_argument("manifest", type=Path)
     sub.add_parser("large-model-resources").add_argument("report", type=Path)
     sub.add_parser("large-model-stage").add_argument("report", type=Path)
@@ -735,7 +761,7 @@ def main():
                 if args.action == "research-operator-arm":
                     with args.scope.open("rb") as scope_file:
                         data["scope"] = json_object(scope_file.read(ADMIN_LIMIT))
-            elif args.action == "project-mode-record":
+            elif args.action in ("project-mode-record", "sandbox-operator-decide"):
                 with args.report.open("rb") as report_file:
                     data["report"] = json_object(report_file.read(ADMIN_LIMIT))
             elif args.action == "model-record":
