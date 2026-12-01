@@ -1,0 +1,15 @@
+# Shared D&D lore for writing and illustration
+
+Both specialists should know what makes a person, place or object recognizable. A curator records the named entity, aliases, setting or era when relevant, descriptive facts, visible cues, sources and allowed uses. The writers of training examples and captions use the same reviewed vocabulary. They create different examples for the two media. The narrator can convey a fact through action, voice or atmosphere; the illustrator can convey it through silhouette, color, materials or placement.
+
+| Subject | Example of what the narrator and artist should convey |
+| --- | --- |
+| Species and lineages | For the project's Shadar-kai reference, show the uniformly black eyes and consistent complexion. In prose, a ferryman might search those eyes for a reaction. In art, the same features must hold across face and hands. |
+| Classes and vocations | A bard gathering rumors through a performance and a cleric tending a shrine have different work, surroundings and possessions. Follow the named individual’s choices of dress, voice, tradition and equipment. |
+| Places and landmarks | Castle Ravenloft overlooks the village of Barovia from a fogbound height. A traveler’s approach and the background of a portrait should put the castle and village in that relationship. A Waterdeep harbor scene calls for its own coastal landmarks. |
+| Weapons | The supplied greataxe reference has a substantial broad head and a long haft. An armorer can recognize or describe it; a picture should preserve that silhouette and the requested design. |
+| Items and artifacts | A signet ring and a wax seal bearing its impression communicate ownership differently on a letter or in a portrait. For named items, verify appearance and provenance against a permitted reference before describing or depicting them. |
+
+Record which cues are specific to the publisher’s setting, which are project art direction, and which belong to a GM’s explicit homebrew. Allow several valid artistic or narrative interpretations when the source supports them. Reuse the existing [species](../../012-campaign-art/species-reference.md), [locations](../../012-campaign-art/location-reference.md), and [weapons](../../012-campaign-art/weapon-reference.md) guides as reference indexes. Add sourced class and item coverage. A reference link is not training permission. Filter source passages and caption derivatives to descriptive content. Exclude game mechanics throughout.
+
+For a blind pair, the reviewer freezes the plain-English scene, the required facts in each medium, permissible variation and what would contradict that scene. Hide reviewers’ notes, identity keys and final prompts from training. Score the first narrative and first image independently from the same brief. Both must honor an explicit homebrew change even when the default differs. During evaluation show each reviewer only the material needed for the assigned mode. After unblinding, record where the two outputs disagree. If only one specialist is available, it can still be qualified against the frozen facts.

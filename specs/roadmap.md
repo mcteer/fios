@@ -67,9 +67,9 @@ Use the supplied Vault architecture example as an acceptance case. The reader sh
 
 ### Spec 015 · D&D artwork and Dungeon Master post-training
 
-Following the diagram milestone, [Spec 015](015-image-post-training/spec.md) takes both quality improvements deferred from 012. First-pass D&D artwork matched four of eight fresh prompts. Single-photo character likeness scored five of twelve in blind recognition, with eleven required. The spec covers model post-training, separate blind retests and keeping Z-Image-Turbo for general artwork.
+[Spec 015](015-image-post-training/spec.md) follows diagrams in the milestone numbering. Its [implementation plan](015-image-post-training/plan.md) and [task list](015-image-post-training/tasks.md) cover both quality improvements deferred from 012. First-pass D&D artwork matched four of eight fresh prompts. Single-photo character likeness scored five of twelve in blind recognition, with eleven required. The spec covers model post-training, separate blind retests and keeping Z-Image-Turbo for general artwork.
 
-Post-train an existing language model for expert D&D narration and Dungeon Master support. Evaluate it against the current campaign workflow on the Studios using held-out campaigns, one-shots and individual sessions. Cover rules accuracy, campaign continuity, player agency and separation of GM-only information from player-facing replies.
+Post-train a narrator for D&D storytelling and an artist for D&D scenes and permissioned character portraits. Both learn species, classes, places, weapons and items. Evaluate setting fidelity, continuity and player agency on held-out adventures, and evaluate both specialists against the same lore briefs. Game rules, edition mechanics and adjudication are outside this milestone.
 
 ## Coding-harness access via API and MCP
 
