@@ -2,12 +2,17 @@ import AppKit
 import Foundation
 import WebKit
 
-final class OperationsAcceptance: NSObject, WKNavigationDelegate {
+final class OperationsAcceptance: NSObject, WKNavigationDelegate, WKUIDelegate {
     let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700))
     var submitted = false
     var reloaded = false
     var release: String?
     var releaseStep = 0
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(message.hasPrefix("Confirm "))
+    }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         check()
@@ -23,7 +28,7 @@ final class OperationsAcceptance: NSObject, WKNavigationDelegate {
           const host = document.querySelector('[data-host="studio-a"]');
           const drain = host?.querySelector('[data-action="drain"]');
           const status = document.getElementById('operations-feedback');
-          if (status?.textContent.includes('studio-a · drained')) return 'complete';
+          if (status?.textContent.includes('edge-a · drained')) return 'complete';
           if (!host || host.disabled || !drain || drain.disabled) return 'wait';
           const capacity = host.querySelector('[data-status]').textContent;
           if (!capacity.includes('Capacity stale') || !capacity.includes('Dispatch unavailable')) return 'wait';
@@ -38,7 +43,7 @@ final class OperationsAcceptance: NSObject, WKNavigationDelegate {
         })()
         """
         web.evaluateJavaScript(submitted ? """
-            /studio-a · drained · Operation [a-f0-9]{32}/.test(
+            /edge-a · drained · Operation [a-f0-9]{32}/.test(
               document.getElementById('operations-feedback').textContent)
             ? 'complete' : 'wait'
             """ : script) { value, error in
@@ -84,7 +89,7 @@ final class OperationsAcceptance: NSObject, WKNavigationDelegate {
             button = release.querySelector('[data-action="stage"]');
           } else if (step === 1 && status.includes('release staged')) {
             button = host.querySelector('[data-action="drain"]');
-          } else if (step === 2 && status.includes('fios-core · drained')) {
+          } else if (step === 2 && status.includes('core · drained')) {
             button = release.querySelector('[data-action="apply"]');
           }
           if (!button || button.disabled) return 'wait';
@@ -127,6 +132,7 @@ if CommandLine.arguments.count == 3 {
     test.release = digest
 }
 test.web.navigationDelegate = test
+test.web.uiDelegate = test
 DispatchQueue.main.asyncAfter(deadline: .now() + (test.release == nil ? 20 : 45)) {
     test.web.evaluateJavaScript("""
         [document.getElementById('operations-feedback')?.textContent,

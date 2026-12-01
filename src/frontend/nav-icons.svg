@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+  <view id="write" viewBox="0 0 24 24"/>
+  <view id="folder" viewBox="0 24 24 24"/>
+  <view id="opened" viewBox="0 48 24 24"/>
+  <view id="archive" viewBox="0 72 24 24"/>
+  <view id="trash" viewBox="0 96 24 24"/>
+  <view id="restore" viewBox="0 120 24 24"/>
+  <view id="pin" viewBox="0 144 24 24"/>
+  <view id="message" viewBox="0 168 24 24"/>
+  <path d="M-4-8h8L2.75-6v4L5 1v2H-5V1l2.25-3v-4z M0 3v6" transform="translate(12 156) rotate(42)"/>
+  <path d="M7 172h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H9l-5 3v-13a3 3 0 0 1 3-3Z"/>
+  <path d="M3 76h18v4H3z M5 80v12h14V80 M10 84h4"/>
+  <path d="M4 102h16 M9 102v-2h6v2 M6 102l1 15h10l1-15 M10 106v7 M14 106v7"/>
+  <path d="M8 123l-5 5 5 5 M4 128h10a6 6 0 0 1 0 12h-4"/>
+  <path d="M12 4H7a4 4 0 0 0-4 4v9a4 4 0 0 0 4 4h9a4 4 0 0 0 4-4v-5M10 14l1-4 7-7a2 2 0 0 1 3 3l-7 7-4 1Z"/>
+  <path d="M3 31a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>
+  <path d="M3 65V55a2 2 0 0 1 2-2h5l2 2h6a2 2 0 0 1 2 2M4 66l2-7h16l-2 7a2 2 0 0 1-2 1H5a2 2 0 0 1-2-2"/>
+</svg>

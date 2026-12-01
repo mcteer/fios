@@ -13,7 +13,7 @@ from agent.text_policy import require_approved
 
 from .enrollment import Rejected, private_path
 from .job_ledger import KEY, encoded, identifier
-from .model_catalog import ALIASES, LARGE_ALIAS, LARGE_DEADLINE
+from .model_catalog import ALIASES, LARGE_ALIAS, LARGE_DEADLINE, thinking_settings
 from .projects import ProjectStore, SCHEMA as PROJECT_SCHEMA
 from .projects import TOMBSTONES as PROJECT_TOMBSTONES
 from .project_handouts import SCHEMA as HANDOUT_SCHEMA
@@ -31,6 +31,7 @@ from .research_store import ACTIVE_SQL, RESERVE_BYTES, SCHEMA as RESEARCH_SCHEMA
 PROMPT_BYTES = 16 * 1024
 ANSWER_BYTES = 64 * 1024
 TITLE_BYTES = 80 * 4
+ARCHIVE_LIFETIME = 30 * 24 * 60 * 60
 DEFAULT_QUOTA = 64 * 1024 * 1024
 PLACEHOLDER = "Untitled conversation"
 SCHEMA = """
@@ -38,6 +39,13 @@ CREATE TABLE IF NOT EXISTS content.conversations (
     id TEXT PRIMARY KEY, owner TEXT NOT NULL, request_key TEXT NOT NULL,
     title TEXT NOT NULL, title_policy TEXT, activity INTEGER NOT NULL,
     deleted INTEGER NOT NULL DEFAULT 0, UNIQUE(owner, request_key)
+);
+CREATE TABLE IF NOT EXISTS content.archived_chats (
+    conversation TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE, expires_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS content.workspace_projects (
+    conversation TEXT PRIMARY KEY REFERENCES conversations(id),
+    project TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS content.turns (
     job TEXT PRIMARY KEY, conversation TEXT NOT NULL REFERENCES conversations(id),
@@ -89,9 +97,16 @@ class ConversationStore:
         with closing(self.jobs.connect()) as db:
             self.attach(db)
             version = db.execute("PRAGMA content.user_version").fetchone()[0]
-            if version not in (0, 1, 2, 3, 4, 5, 6, 7):
+            if version not in range(9):
                 raise ValueError("Unsupported content schema")
             db.executescript(SCHEMA)
+            # The first archive release recorded membership only. Give those chats a full retention period.
+            db.execute("BEGIN IMMEDIATE")
+            if "expires_at" not in {r["name"] for r in db.execute("PRAGMA content.table_info(archived_chats)")}:
+                db.execute("ALTER TABLE content.archived_chats ADD COLUMN expires_at REAL NOT NULL DEFAULT 0")
+                db.execute("UPDATE content.archived_chats SET expires_at=?", (jobs.wall() + ARCHIVE_LIFETIME,))
+            db.execute("CREATE INDEX IF NOT EXISTS content.archive_expiry ON archived_chats(expires_at)")
+            db.commit()
             if version < 3:
                 db.executescript("BEGIN IMMEDIATE;" + PROJECT_SCHEMA + HANDOUT_SCHEMA + GENERATION_SCHEMA
                                  + "PRAGMA content.user_version=3; COMMIT;")
@@ -99,7 +114,18 @@ class ConversationStore:
             db.executescript("BEGIN IMMEDIATE;" + SEARCH_SCHEMA + SEARCH_QUALIFICATIONS
                              + RESEARCH_SCHEMA + RESEARCH_QUALIFICATION + CODE_SCHEMA + CODE_QUALIFICATIONS
                              + PROJECT_TOMBSTONES + ART_SCHEMA + ART_DECISIONS
-                             + "PRAGMA content.user_version=7; COMMIT;")
+                             + "COMMIT;")
+            from .art_storage import WORKSPACE_ART_SCHEMA, migrate_scopes
+
+            migrate_scopes(db)
+            db.executescript(WORKSPACE_ART_SCHEMA)
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS content.workspace_generations (
+                    job TEXT PRIMARY KEY REFERENCES project_generations(job) ON DELETE CASCADE,
+                    thread TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS content.workspace_generation_thread ON workspace_generations(thread);
+            """)
 
     def attach(self, db):
         db.execute("ATTACH DATABASE ? AS content", (self.path.as_uri() + "?mode=rw",))
@@ -110,11 +136,38 @@ class ConversationStore:
                for name in ("main", "content")):
             raise ValueError("Chat requires rollback journals in both databases")
 
+    def expire_archived(self, db):
+        cutoff = self.jobs.wall()
+        due = db.execute("SELECT conversation FROM content.archived_chats WHERE expires_at<=?", (cutoff,))
+        for (conversation,) in due.fetchall():
+            self.erase(db, conversation)
+
+    def purge_archives(self):
+        """Run idle-time maintenance without taking a write lock unless a chat is due."""
+        with closing(self.jobs.connect()) as db, db:
+            self.attach(db)
+            if self.archives_due(db):
+                db.execute("BEGIN IMMEDIATE")
+                self.expire_archived(db)
+
+    def archives_due(self, db):
+        return db.execute("SELECT 1 FROM content.archived_chats WHERE expires_at<=? LIMIT 1",
+                          (self.jobs.wall(),)).fetchone() is not None
+
     @contextmanager
     def transaction(self, *, write=True):
         with closing(self.jobs.connect()) as db, db:
             self.attach(db)
-            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            begin = "BEGIN IMMEDIATE" if write else "BEGIN"
+            db.execute(begin)
+            if self.archives_due(db):
+                if not write:
+                    db.rollback()
+                    db.execute("BEGIN IMMEDIATE")
+                self.expire_archived(db)
+                # A rejected read or late restore must not roll back the deletion.
+                db.commit()
+                db.execute(begin)
             if write:
                 self.reconcile(db)
             yield db
@@ -221,14 +274,22 @@ class ConversationStore:
                                  WHERE t.owner=?""", (owner,)).fetchone()[0]
         return self.quota - research * RESERVE_BYTES - reports - titles - turns - answers - context - search - evidence - ProjectStore.used(db, owner)
 
-    def create(self, owner, request_key):
+    def create(self, owner, request_key, project=None):
         valid_key(request_key)
         with self.transaction() as db:
+            if project is not None:
+                from .projects import ProjectStore
+
+                ProjectStore.owned(db, owner, project)
             prior = db.execute("SELECT id,deleted FROM content.conversations "
                                "WHERE owner=? AND request_key=?", (owner, request_key)).fetchone()
             if prior:
                 if prior["deleted"]:
                     raise Rejected("unknown_conversation", 404)
+                bound = db.execute("SELECT project FROM content.workspace_projects WHERE conversation=?",
+                                   (prior["id"],)).fetchone()
+                if (bound[0] if bound else None) != project:
+                    raise Rejected("conflict", 409)
                 return prior["id"]
             if (self.remaining(db, owner) < len(PLACEHOLDER)
                     or db.execute("SELECT count(*) FROM content.conversations WHERE owner=?",
@@ -238,10 +299,13 @@ class ConversationStore:
             db.execute("INSERT INTO content.conversations(id,owner,request_key,title,activity) "
                        "VALUES (?,?,?,?,?)",
                        (conversation, owner, request_key, PLACEHOLDER, int(self.jobs.wall())))
+            if project is not None:
+                db.execute("INSERT INTO content.workspace_projects VALUES (?,?)", (conversation, project))
             return conversation
 
     def submit(self, owner, conversation, incarnation, key, parent, alias, prompt, inventory,
-               *, profile=None, tokens=512, deadline=120, inventory_context=None, browser=False, rehearsal=False, transaction=None, web_search=False):
+               *, profile=None, tokens=512, deadline=120, inventory_context=None, browser=False, rehearsal=False,
+               transaction=None, web_search=False, thinking=None):
         valid_key(key)
         if parent is not None:
             identifier(parent)
@@ -258,6 +322,8 @@ class ConversationStore:
         request_parts = [conversation, parent, alias, prompt, inventory, tokens, deadline]
         if browser:
             request_parts.append("rehearsal" if rehearsal else "browser")
+        if thinking is not None:
+            request_parts.append(thinking)
         request = encoded(request_parts)
         digest = hmac.new(self.key, request.encode(), hashlib.sha256).hexdigest()
         with (self.transaction() if transaction is None else nullcontext(transaction)) as db:
@@ -295,6 +361,9 @@ class ConversationStore:
                 profile, tokens = candidate["revision"], candidate["output"]
                 if alias == LARGE_ALIAS:
                     deadline = LARGE_DEADLINE
+            if thinking is not None:
+                thinking_settings(candidate if self.catalog is not None else None, thinking)
+                extra["thinking"] = thinking
             if web_search:
                 extra["web_search"] = True
             # Payload and digest stay in the attached private store. The ledger's
@@ -315,6 +384,15 @@ class ConversationStore:
                        (int(self.jobs.wall()), conversation))
             return {"job": receipt["id"], "conversation": conversation}
 
+    def set_archived(self, owner, conversation, archived):
+        with self.transaction() as db:
+            self.owned(db, owner, conversation)
+            if archived:
+                db.execute("INSERT OR IGNORE INTO content.archived_chats(conversation,expires_at) VALUES (?,?)",
+                           (conversation, self.jobs.wall() + ARCHIVE_LIFETIME))
+            else:
+                db.execute("DELETE FROM content.archived_chats WHERE conversation=?", (conversation,))
+
     def delete(self, owner, conversation):
         with self.transaction() as db:
             self.owned(db, owner, conversation)
@@ -323,6 +401,7 @@ class ConversationStore:
     def erase(self, db, conversation):
         # Fence publication before freeing quota. Keep executor holds for
         # independent cleanup and retain metadata for idempotency.
+        db.execute("DELETE FROM content.archived_chats WHERE conversation=?", (conversation,))
         active = db.execute("SELECT job FROM content.turns WHERE conversation=? AND state='active'",
                             (conversation,)).fetchall()
         for (job,) in active:
@@ -332,6 +411,23 @@ class ConversationStore:
                 db.execute("UPDATE main.holds SET kind='cleanup',grant=NULL WHERE job=?", (job,))
                 self.jobs.transition(db, job, "stopping" if held else "cancelled",
                                      "conversation_deleted", outcome="cancelled" if held else None)
+        art_jobs = db.execute("""
+            SELECT j.id FROM main.jobs j JOIN content.project_art_requests r ON j.request_key='art:' || r.id
+            JOIN content.art_scopes a ON a.id=r.project
+            WHERE a.conversation=? AND j.state IN ('queued','preparing','running')
+        """, (conversation,)).fetchall()
+        for (job,) in art_jobs:
+            held = db.execute("SELECT 1 FROM main.holds WHERE job=?", (job,)).fetchone()
+            db.execute("UPDATE main.holds SET kind='cleanup',grant=NULL WHERE job=?", (job,))
+            self.jobs.transition(db, job, "stopping" if held else "cancelled", "conversation_deleted",
+                                 outcome="cancelled" if held else None)
+        db.execute("DELETE FROM content.workspace_art WHERE conversation=?", (conversation,))
+        for (draft,) in db.execute("""SELECT g.conversation FROM content.workspace_generations w
+                                    JOIN content.project_generations g ON g.job=w.job WHERE w.thread=?""",
+                                   (conversation,)).fetchall():
+            self.erase(db, draft)
+        db.execute("DELETE FROM content.workspace_generations WHERE thread=?", (conversation,))
+        db.execute("DELETE FROM content.art_scopes WHERE conversation=?", (conversation,))
         runs = db.execute(f"SELECT id FROM content.research_runs WHERE conversation=? AND state IN {ACTIVE_SQL}",
                           (conversation,)).fetchall()
         for (run,) in runs:
@@ -426,50 +522,129 @@ class ConversationStore:
         authorize(db, row)
         return row
 
-    def read(self, owner, conversation, policy):
+    def read(self, owner, conversation, policy, before=None):
         with self.transaction() as db:
             row = self.owned(db, owner, conversation)
             title = row["title"] if row["title_policy"] == policy else PLACEHOLDER
+            cursor = 2**63 - 1
+            if before is not None:
+                marker = db.execute("SELECT rowid FROM content.turns WHERE job=? AND conversation=? AND owner=?",
+                                    (identifier(before), conversation, owner)).fetchone()
+                if marker is None:
+                    raise Rejected("unknown_job", 404)
+                cursor = marker[0]
             turns = db.execute("""
                 SELECT t.job, t.prompt,
                        CASE WHEN t.incarnation=? THEN coalesce(j.state,t.state) ELSE t.state END AS state,
                        CASE WHEN t.state='completed' THEN coalesce(s.text,'') ELSE '' END AS answer,
                        j.intent, j.usage
-                FROM (SELECT rowid, * FROM content.turns WHERE conversation=? AND owner=?
-                      ORDER BY rowid DESC LIMIT 8) AS t
+                FROM (SELECT rowid, * FROM content.turns WHERE conversation=? AND owner=? AND rowid<?
+                      ORDER BY rowid DESC LIMIT 9) AS t
                 LEFT JOIN content.segments AS s ON s.job=t.job AND s.policy=?
                 LEFT JOIN main.jobs j ON j.id=t.job
                 ORDER BY t.rowid
-            """, (self.jobs.incarnation(db), conversation, owner, policy))
-            items = []
-            for row in turns:
-                turn = dict(row)
-                intent = json.loads(turn.pop("intent") or "{}")
-                turn["revision"] = intent.get("profile")
-                turn["usage"] = json.loads(turn["usage"]) if turn["usage"] else None
-                if turn["answer"]:
-                    evidence = db.execute("SELECT sources FROM content.search_evidence WHERE job=?",
-                                          (turn["job"],)).fetchone()
-                    if evidence is None:
-                        evidence = db.execute("SELECT sources FROM content.research_sources WHERE job=?",
-                                              (turn["job"],)).fetchone()
-                    if evidence is not None:
-                        turn["sources"] = json.loads(evidence["sources"])
-                items.append(turn)
-            return {"id": conversation, "title": title, "turns": items}
+            """, (self.jobs.incarnation(db), conversation, owner, cursor, policy)).fetchall()
+            items = [self.read_turn(db, row) for row in turns[-8:]]
+            scope = db.execute("""SELECT p.id,p.title,p.kind FROM content.workspace_projects w
+                                  JOIN content.projects p ON p.id=w.project
+                                  WHERE w.conversation=? AND p.owner=?""", (conversation, owner)).fetchone()
+            drafts = [dict(row) for row in db.execute("""
+                SELECT g.job,g.mode FROM content.workspace_generations w
+                JOIN content.project_generations g ON g.job=w.job
+                WHERE w.thread=? AND g.project=? ORDER BY w.rowid DESC LIMIT 16
+            """, (conversation, scope["id"])).fetchall()] if scope else []
+            return {"id": conversation, "title": title, "turns": items, "drafts": drafts, "workspace": 1,
+                    "project": dict(scope) if scope else None,
+                    "before": items[0]["job"] if len(turns) > 8 else None}
 
-    def history(self, owner, policy, before=None):
+    @staticmethod
+    def read_turn(db, row):
+        turn = dict(row)
+        intent = json.loads(turn.pop("intent") or "{}")
+        turn["revision"] = intent.get("profile")
+        turn["usage"] = json.loads(turn["usage"]) if turn["usage"] else None
+        if turn["answer"]:
+            evidence = db.execute("SELECT sources FROM content.search_evidence WHERE job=?",
+                                  (turn["job"],)).fetchone()
+            if evidence is None:
+                evidence = db.execute("SELECT sources FROM content.research_sources WHERE job=?",
+                                      (turn["job"],)).fetchone()
+            if evidence is not None:
+                turn["sources"] = json.loads(evidence["sources"])
+        return turn
+
+    def workspace(self, owner, conversation, policy, before=None):
+        """Page actual job admission order across checked chat and Project data."""
+        if before is not None:
+            before = identifier(before)
+        with self.transaction() as db:
+            self.owned(db, owner, conversation)
+            # Legacy turns can outlive a restored job ledger. Retain their
+            # relative order before jobs that still have admission positions.
+            rows = db.execute("""
+                WITH items AS (
+                    SELECT t.job AS id, 'turn' AS kind, coalesce(j.position, t.rowid-4611686018427387904) AS position
+                    FROM content.turns t LEFT JOIN main.jobs j ON j.id=t.job AND j.owner=t.owner
+                    WHERE t.conversation=:thread AND t.owner=:owner
+                    UNION ALL
+                    SELECT a.request,'image',j.position
+                    FROM content.workspace_art a
+                    JOIN content.project_art_requests r ON r.id=a.request
+                    JOIN main.jobs j ON j.owner=:owner AND j.request_key='art:' || a.request
+                    WHERE a.conversation=:thread AND r.incarnation=:incarnation
+                    UNION ALL
+                    SELECT w.job,'draft',j.position
+                    FROM content.workspace_generations w
+                    JOIN main.jobs j ON j.id=w.job AND j.owner=:owner
+                    WHERE w.thread=:thread
+                ),
+                marker AS (SELECT position,id FROM items WHERE id=:before)
+                SELECT i.id,i.kind,i.position,g.mode,t.job,t.prompt,
+                       CASE WHEN t.incarnation=:incarnation THEN coalesce(j.state,t.state) ELSE t.state END AS state,
+                       CASE WHEN t.state='completed' THEN coalesce(s.text,'') ELSE '' END AS answer,
+                       j.intent,j.usage
+                FROM items i
+                LEFT JOIN content.turns t ON i.kind='turn' AND t.job=i.id
+                LEFT JOIN content.segments s ON s.job=t.job AND s.policy=:policy
+                LEFT JOIN main.jobs j ON j.id=t.job
+                LEFT JOIN content.project_generations g ON i.kind='draft' AND g.job=i.id
+                WHERE :before IS NULL OR (i.position,i.id)<(SELECT position,id FROM marker)
+                ORDER BY i.position DESC,i.id DESC LIMIT 9
+            """, {"thread": conversation, "owner": owner, "before": before, "policy": policy,
+                  "incarnation": self.jobs.incarnation(db)}).fetchall()
+            # The cursor is opaque. A foreign or expired marker reveals no data.
+            page = []
+            for row in reversed(rows[:8]):
+                item = {"id": row["id"], "kind": row["kind"]}
+                if row["kind"] == "turn":
+                    item["turn"] = self.read_turn(db, {k: row[k] for k in
+                                                        ("job", "prompt", "state", "answer", "intent", "usage")})
+                elif row["kind"] == "draft":
+                    item["mode"] = row["mode"]
+                page.append(item)
+            return {"items": page, "before": page[0]["id"] if len(rows) > 8 else None}
+
+    def history(self, owner, policy, before=None, *, project=None, archived=False):
         with self.transaction(write=False) as db:
+            if project is not None:
+                ProjectStore.owned(db, owner, project)
             cursor = (2**63 - 1, "f" * 32)
             if before is not None:
                 row = self.owned(db, owner, before)
+                if project is not None and not db.execute(
+                    "SELECT 1 FROM content.workspace_projects WHERE project=? AND conversation=?", (project, before)
+                ).fetchone():
+                    raise Rejected("unknown_conversation", 404)
                 cursor = (row["activity"], row["id"])
             rows = db.execute("""
                 SELECT id,title,title_policy,activity FROM content.conversations
                 WHERE owner=? AND deleted=0 AND (activity,id)<(?,?)
+                AND EXISTS (SELECT 1 FROM content.archived_chats a WHERE a.conversation=conversations.id)=?
+                AND (? IS NULL OR EXISTS (SELECT 1 FROM content.workspace_projects w
+                                         WHERE w.project=? AND w.conversation=conversations.id))
                 AND NOT EXISTS (SELECT 1 FROM content.project_generations g WHERE g.conversation=conversations.id)
                 ORDER BY activity DESC,id DESC LIMIT 51
-            """, (owner, *cursor)).fetchall()
+            """, (owner, *cursor, archived, project, project)).fetchall()
             result = [{"id": row["id"], "title": row["title"] if row["title_policy"] == policy
                        else PLACEHOLDER, "activity": row["activity"]} for row in rows[:50]]
             return {"conversations": result, "next": result[-1]["id"] if len(rows) > 50 else None}

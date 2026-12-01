@@ -69,7 +69,7 @@ class CodeAdmission:
 
     def owned(self, db, owner, intent):
         project = self.projects.owned(db, owner, intent["project"])
-        if project["kind"] != "coding":
+        if project["kind"] not in ("coding", "general"):
             raise Rejected("not_coding_project", 409)
 
     @staticmethod

@@ -1,0 +1,724 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Cluster · fios design preview</title>
+<style>
+:root {
+  color-scheme:dark;
+  --bg:#111212;
+  --rail:#161717;
+  --surface:#1a1c1c;
+  --raised:#232525;
+  --line:#383c3b;
+  --text:#f2f1ef;
+  --muted:#b5b7b5;
+  --quiet:#9ba39f;
+  --mint:#98d7b9;
+  --amber:#f1c384;
+  font:100%/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+}
+* {
+  box-sizing:border-box;
+}
+body {
+  margin:0;
+  background:var(--bg);
+  color:var(--text);
+}
+button,select,a {
+  font:inherit;
+}
+button,select {
+  color:inherit;
+}
+button,a {
+  touch-action:manipulation;
+}
+button {
+  cursor:pointer;
+}
+button:disabled {
+  cursor:default;
+  color:var(--quiet);
+}
+button:focus-visible,select:focus-visible,a:focus-visible,summary:focus-visible {
+  outline:2px solid var(--mint);
+  outline-offset:3px;
+}
+a {
+  color:inherit;
+}
+button {
+  background:none;
+  border:0;
+}
+h1,h2,h3,p,dl,dd {
+  margin:0;
+}
+h1 {
+  font-size:clamp(2rem,4vw,2.8rem);
+  letter-spacing:-.055em;
+  line-height:1.16;
+  font-weight:650;
+}
+h2 {
+  font-size:1.22rem;
+  letter-spacing:-.026em;
+  font-weight:620;
+}
+h3 {
+  font-size:1rem;
+}
+.muted,small {
+  color:var(--muted);
+}
+small {
+  font-size:.82rem;
+}
+.mono,time,.number,td {
+  font-variant-numeric:tabular-nums;
+}
+.shell {
+  display:grid;
+  grid-template-columns:216px minmax(0,1fr);
+  min-height:100vh;
+}
+.rail {
+  background:var(--rail);
+  border-right:1px solid var(--line);
+  padding:27px 16px 20px;
+  display:flex;
+  flex-direction:column;
+  gap:30px;
+}
+.brand {
+  font-size:1.65rem;
+  font-weight:650;
+  letter-spacing:-.07em;
+  display:flex;
+  gap:10px;
+  align-items:center;
+  padding:0 10px;
+}
+.mark {
+  width:20px;
+  height:24px;
+  display:inline-block;
+  transform:skewY(-19deg);
+  border:3px solid var(--mint);
+  border-right:0;
+  border-bottom:0;
+  border-radius:3px;
+}
+.mark:after {
+  content:"";
+  display:block;
+  margin-top:6px;
+  width:14px;
+  border-top:3px solid var(--mint);
+}
+.rail nav {
+  display:grid;
+  gap:4px;
+}
+.rail a,.rail button {
+  display:flex;
+  text-align:left;
+  align-items:center;
+  gap:10px;
+  text-decoration:none;
+  color:var(--muted);
+  font-size:.91rem;
+  padding:10px 12px;
+  border-radius:8px;
+  min-height:44px;
+}
+.rail a:hover,.rail button:hover {
+  background:var(--raised);
+  color:var(--text);
+}
+.rail .current {
+  color:var(--text);
+  background:#2b302e;
+}
+.rail-label {
+  font-size:.76rem;
+  color:var(--quiet);
+  margin:0 12px 6px;
+}
+.icon {
+  color:var(--quiet);
+  width:17px;
+  text-align:center;
+}
+.rail-foot {
+  margin-top:auto;
+  padding:12px 10px 0;
+  color:var(--muted);
+  font-size:.84rem;
+}
+.main {
+  min-width:0;
+}
+.top {
+  min-height:60px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  border-bottom:1px solid var(--line);
+  padding:10px clamp(18px,4vw,64px);
+  gap:8px;
+  color:var(--muted);
+  font-size:.83rem;
+}
+.top b {
+  color:var(--text);
+  font-weight:550;
+}
+.sample {
+  padding:3px 10px;
+  border:1px solid var(--line);
+  border-radius:30px;
+  font-size:.75rem;
+  white-space:nowrap;
+}
+.wrap {
+  max-width:1330px;
+  padding:clamp(24px,3vw,48px) clamp(18px,4vw,64px) 48px;
+  margin:auto;
+}
+.heading,.section-head,.incident,.pair,.dialog-head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:16px;
+  flex-wrap:wrap;
+}
+.heading small {
+  display:block;
+}
+.tabs {
+  display:flex;
+  gap:22px;
+  border-bottom:1px solid var(--line);
+  margin:18px 0 22px;
+}
+.tabs button {
+  border-bottom:2px solid transparent;
+  color:var(--muted);
+  padding:10px 1px;
+  min-height:44px;
+}
+.tabs button[aria-pressed=true] {
+  color:var(--text);
+  border-color:var(--mint);
+}
+.incident,.pair,.panel,.stats {
+  border:1px solid var(--line);
+  border-radius:12px;
+  background:var(--surface);
+}
+.incident {
+  background:#241f19;
+  border-color:#594833;
+  padding:14px 18px;
+}
+.incident strong {
+  color:var(--amber);
+  font-size:.97rem;
+}
+.incident p,.pair p {
+  font-size:.87rem;
+  color:var(--muted);
+}
+.btn,select {
+  min-height:44px;
+  padding:8px 14px;
+  border-radius:8px;
+  background:var(--raised);
+  border:1px solid #515854;
+  font-size:.86rem;
+  font-weight:550;
+}
+.btn:hover:not(:disabled) {
+  border-color:var(--muted);
+}
+.incident .btn {
+  color:#f1d8b4;
+  background:#302820;
+  border-color:#705c42;
+}
+.stats {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  margin-top:18px;
+}
+.metric {
+  padding:15px clamp(12px,1.65vw,24px);
+}
+.metric+.metric {
+  border-left:1px solid var(--line);
+}
+.metric dt {
+  color:var(--muted);
+  font-size:.86rem;
+}
+.number {
+  font-size:2rem;
+  line-height:1.35;
+  letter-spacing:-.04em;
+  font-weight:600;
+}
+.number span {
+  font-size:1rem;
+  color:var(--quiet);
+  font-weight:400;
+  letter-spacing:0;
+}
+.section-head {
+  margin:26px 0 10px;
+}
+.panel {
+  overflow:hidden;
+}
+.table {
+  border-collapse:collapse;
+  width:100%;
+  text-align:left;
+}
+.table th {
+  font-weight:500;
+  font-size:.76rem;
+  color:var(--muted);
+  background:#202323;
+}
+.table th,.table td {
+  padding:13px 14px;
+}
+.table tr+tr td,.table tbody tr:first-child td {
+  border-top:1px solid var(--line);
+}
+.table td {
+  font-size:.88rem;
+}
+.table small {
+  display:block;
+  font-size:.75rem;
+  margin-top:2px;
+}
+.host-link {
+  padding:0;
+  color:var(--text);
+  font-weight:620;
+  text-decoration:underline;
+  text-decoration-color:#59645f;
+  text-underline-offset:4px;
+  min-height:28px;
+}
+.host-link:hover {
+  color:var(--mint);
+}
+.state {
+  white-space:nowrap;
+}
+.state:before {
+  content:"";
+  width:7px;
+  height:7px;
+  border-radius:50%;
+  display:inline-block;
+  margin-right:7px;
+  background:var(--quiet);
+}
+.good:before {
+  background:var(--mint);
+}
+.warn:before {
+  background:var(--amber);
+}
+.good {
+  color:var(--mint);
+}
+.warn {
+  color:var(--amber);
+}
+.meter {
+  display:block;
+  background:#393f3c;
+  border-radius:5px;
+  width:82px;
+  height:4px;
+  overflow:hidden;
+  margin-top:5px;
+}
+.meter i {
+  display:block;
+  background:#88a698;
+  height:100%;
+}
+.pair {
+  padding:15px 18px;
+  margin-top:16px;
+}
+.pair strong {
+  font-weight:600;
+}
+.detail {
+  padding:16px 18px;
+}
+.kv>div {
+  display:flex;
+  justify-content:space-between;
+  align-items:baseline;
+  gap:15px;
+  padding:10px 0;
+  border-bottom:1px solid var(--line);
+}
+.kv>div:last-child {
+  border:0;
+}
+.kv dt {
+  color:var(--muted);
+  font-size:.9rem;
+}
+.kv dd {
+  text-align:right;
+  font-variant-numeric:tabular-nums;
+}
+.grid {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:16px;
+}
+.block {
+  margin:20px 0;
+}
+.detail h3 {
+  margin:0 0 8px;
+}
+.note {
+  margin-top:12px;
+  color:var(--muted);
+  font-size:.85rem;
+}
+dialog {
+  max-width:min(500px,calc(100vw - 26px));
+  width:100%;
+  max-height:85dvh;
+  overflow:auto;
+  padding:22px;
+  border:1px solid #545c57;
+  border-radius:16px;
+  background:var(--surface);
+  color:var(--text);
+}
+dialog::backdrop {
+  background:#000a;
+}
+.dialog-head {
+  align-items:flex-start;
+}
+.dialog-head h2 {
+  font-size:1.55rem;
+}
+.dialog-head button {
+  min-height:44px;
+}
+.action {
+  display:flex;
+  gap:10px;
+  flex-wrap:wrap;
+  align-items:center;
+}
+.action label {
+  color:var(--muted);
+}
+[hidden] {
+  display:none!important;
+}
+#mobile-menu {
+  display:none;
+}
+.skip {
+  position:fixed;
+  top:-5rem;
+  left:12px;
+  background:var(--raised);
+  padding:9px;
+  z-index:5;
+}
+.skip:focus {
+  top:3px;
+}
+.accesslink {
+  display:inline-block;
+  margin-top:10px;
+}
+.divider {
+  padding:0 7px;
+  color:var(--quiet);
+}
+@media(max-width:1000px) {
+  .shell {
+    grid-template-columns:170px minmax(0,1fr);
+  }
+  .wrap {
+    padding-left:20px;
+    padding-right:20px;
+  }
+  .table th,.table td {
+    padding:10px;
+  }
+  .metric {
+    padding:12px;
+  }
+  .top {
+    padding-left:20px;
+    padding-right:20px;
+  }
+}
+@media(max-width:760px) {
+  .shell {
+    display:block;
+  }
+  .rail {
+    display:none;
+  }
+  #mobile-menu {
+    display:inline-block;
+    margin-right:4px;
+    padding:4px 8px;
+    min-height:44px;
+  }
+  .wrap {
+    padding:22px 14px;
+  }
+  .top {
+    padding:4px 10px;
+  }
+  .heading {
+    align-items:end;
+  }
+  .stats {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+  .metric:nth-child(3) {
+    border-left:0;
+  }
+  .metric:nth-child(n+3) {
+    border-top:1px solid var(--line);
+  }
+  .grid {
+    grid-template-columns:1fr;
+  }
+  .hosts thead {
+    position:absolute;
+    width:1px;
+    height:1px;
+    overflow:hidden;
+    clip-path:inset(50%);
+  }
+  .hosts,.hosts tbody,.hosts tr,.hosts td {
+    display:block;
+  }
+  .hosts tr {
+    padding:12px 14px;
+    border-top:1px solid var(--line);
+  }
+  .hosts tr:first-child {
+    border:0;
+  }
+  .hosts tbody tr td,.hosts tbody tr:first-child td {
+    border:0;
+    padding:3px 0;
+  }
+  .hosts td:not(:first-child) {
+    display:grid;
+    grid-template-columns:38% 1fr;
+    align-items:baseline;
+  }
+  .hosts td:not(:first-child):before {
+    content:attr(data-label);
+    font-size:.79rem;
+    color:var(--muted);
+  }
+  .hosts td:not(:first-child) small,.hosts .meter {
+    grid-column:2;
+  }
+  .hosts td:first-child {
+    margin-bottom:7px;
+  }
+  .host-link {
+    min-height:44px;
+  }
+  .tabs {
+    gap:18px;
+  }
+  .incident,.pair {
+    gap:10px;
+  }
+  .heading small {
+    font-size:.76rem;
+  }
+  .kv>div {
+    flex-wrap:wrap;
+  }
+  .kv dd {
+    margin-left:auto;
+  }
+  .word {
+    overflow-wrap:anywhere;
+  }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#title">Skip to dashboard</a>
+<div class="shell">
+<aside class="rail" aria-label="Workspace navigation">
+<div class="brand"><i class="mark" aria-hidden="true"></i>fios</div>
+<nav aria-label="Workspace"><span class="rail-label">Workspace</span><a href="design.md#desktop"><span class="icon" aria-hidden="true">◌</span>Chat design ↗</a><a class="current" aria-current="page" href="#overview"><span class="icon" aria-hidden="true">▦</span>Cluster</a></nav>
+<nav aria-label="Inspect host"><span class="rail-label">Hosts</span><button data-host="mini">fios-core</button><button data-host="a">fios-edge-a</button><button data-host="b">fios-edge-b</button></nav>
+<div class="rail-foot">Local administrator</div>
+</aside>
+<main class="main">
+<div class="top"><span><button id="mobile-menu" aria-label="Open navigation">☰</button>Workspace <span class="divider">/</span> <b>Cluster</b></span><span class="sample">Sample data · Design preview</span></div>
+<div class="wrap">
+<header class="heading"><h1 id="title" tabindex="-1">Cluster</h1><small>Snapshot <time>09:41:00 UTC</time></small></header>
+<nav aria-label="Cluster sections" class="tabs"><button data-view="overview" aria-pressed="true">Overview</button><button data-view="usage" aria-pressed="false">Usage</button><button data-view="maintenance" aria-pressed="false">Maintenance</button></nav>
+<section id="overview" aria-label="Cluster overview">
+<div class="incident"><div><strong>Mini inference unavailable</strong><p>fios-core is reporting. Its last worker capacity sample was 42 seconds ago.</p></div><button class="btn" data-host="mini">Inspect Mini →</button></div>
+<dl class="stats">
+<div class="metric"><dt>Hosts reporting</dt><dd class="number">3 <span>/ 3</span></dd></div>
+<div class="metric"><dt>Ready for dispatch</dt><dd class="number">1 <span>/ 3</span></dd></div>
+<div class="metric"><dt>Queued jobs</dt><dd class="number">2</dd></div>
+<div class="metric"><dt>Reserved hosts</dt><dd class="number">1</dd></div>
+</dl>
+<div class="section-head"><h2>Hosts</h2></div>
+<div class="panel"><table class="table hosts" aria-label="Compare cluster hosts"><thead><tr><th scope="col">Host</th><th scope="col">Telemetry</th><th scope="col">Worker capacity</th><th scope="col">Available memory</th><th scope="col">Dispatch</th></tr></thead><tbody id="host-rows"></tbody></table></div>
+<div class="pair"><div><strong>Paired inference</strong><p>Studio A and Studio B · Waiting for capacity</p></div><button class="btn" id="inspect-pair">View ranks →</button></div>
+</section>
+<section id="usage" aria-label="Cluster usage" hidden>
+<div class="section-head"><h2>Inference usage</h2><small>08:41–09:41 UTC · Last hour</small></div>
+<div class="grid">
+<div class="panel detail"><h3>Token accounting</h3><dl class="kv"><div><dt>Input · measured</dt><dd>18,640 tokens</dd></div><div><dt>Output · measured</dt><dd>3,920 tokens</dd></div><div><dt>Estimated input / output</dt><dd>920 / 180 tokens</dd></div><div><dt>Unknown input / output</dt><dd>1 / 1 attempts</dd></div></dl></div>
+<div class="panel detail"><h3>Model performance</h3><dl class="kv"><div><dt>Median prefill to first token</dt><dd>420 ms</dd></div><div><dt>Contributing / missing</dt><dd>12 / 2 attempts</dd></div><div><dt>Median decode rate</dt><dd>34.8 tokens/s</dd></div><div><dt>Contributing / missing</dt><dd>11 / 3 attempts</dd></div></dl></div>
+<div class="panel detail"><h3>Cost and errors</h3><dl class="kv"><div><dt>Priced measured usage</dt><dd>USD 0.0184</dd></div><div><dt>Tariff</dt><dd>Fixture USD v1</dd></div><div><dt>Unpriced</dt><dd>2 attempts</dd></div><div><dt>Failed or expired</dt><dd>1 job event</dd></div></dl></div>
+<div class="panel detail"><h3>Search and research</h3><small>Service counters at snapshot</small><dl class="kv"><div><dt>Search requests</dt><dd>34</dd></div><div><dt>Enabled search profiles</dt><dd>2</dd></div><div><dt>Research runs</dt><dd>1 active · 5 published</dd></div><div><dt>Page dispatches</dt><dd>16</dd></div></dl></div>
+</div></section>
+<section id="maintenance" aria-label="Cluster maintenance" hidden>
+<div class="section-head"><h2>Maintenance</h2></div>
+<div class="panel detail"><div class="action"><label for="target">Target host</label><select id="target"><option value="mini">fios-core</option><option value="a">fios-edge-a</option><option value="b">fios-edge-b</option></select></div><dl class="kv" id="maintenance-state"></dl><div class="block action"><label for="host-action">Host action</label>
+<select id="host-action">
+<option value="drain">Drain host</option><option value="resume">Resume dispatch</option><option value="unload">Unload model</option><option value="retry">Retry dependency recovery</option>
+</select><button class="btn" id="review-drain">Review action…</button><button class="btn" id="inspect-services">Inspect dependencies</button></div><p id="host-reason" class="note" role="status"></p></div>
+<div class="section-head"><h2>Signed releases</h2></div>
+<div class="panel detail"><dl class="kv"><div><dt>Component</dt><dd id="component"></dd></div><div><dt>Candidate / predecessor</dt><dd>4d1b7ac2… / 79f2ed60…</dd></div><div><dt>Apply and rollback</dt><dd>Requires a drained, idle host</dd></div></dl><div class="block action"><label for="release-action">Release action</label>
+<select id="release-action"><option value="stage">Stage</option><option value="apply">Apply</option><option value="rollback">Roll back</option></select>
+<button class="btn" id="review-stage">Review release…</button></div><p class="note" role="status" id="release-reason"></p></div>
+</section>
+</div></main></div>
+<dialog id="details" aria-labelledby="detail-title"><div class="dialog-head"><div><small id="detail-scope"></small><h2 id="detail-title"></h2></div><button class="btn" id="close">Close</button></div><dl class="kv block" id="detail-list"></dl><p id="detail-note" class="note"></p><div class="action" id="detail-actions"></div></dialog>
+<script>
+"use strict";
+const hosts = {
+  mini: {name:"fios-core", role:"Mac mini · M4 Pro", age:2, cap:42, available:null, total:24, pressure:"Unknown", dispatch:"Unavailable", hold:"None", cpu:12, load:"1.24", model:"Unknown", service:"OrbStack ready · Management agent ready"},
+  a: {name:"fios-edge-a", role:"Mac Studio · M3 Ultra", age:3, cap:2, available:191, total:256, pressure:"Normal", dispatch:"Reserved", hold:"Inference", cpu:28, load:"3.62", model:"91ab062f…", service:"OrbStack ready · Management agent ready"},
+  b: {name:"fios-edge-b", role:"Mac Studio · M3 Ultra", age:1, cap:1, available:214, total:256, pressure:"Normal", dispatch:"Ready", hold:"None", cpu:28, load:"1.08", model:"0861d277…", service:"OrbStack ready · Management agent ready"}
+};
+const byId = id => document.getElementById(id);
+const dialog = byId("details");
+function el(name, content, css) {
+  const node = document.createElement(name);
+  if (content !== undefined) node.textContent = content;
+  if (css) node.className = css;
+  return node;
+}
+function rows(list, values) {
+  list.replaceChildren();
+  for (const [label,value] of values) {
+    const row = el("div");
+    row.append(el("dt",label),el("dd",value)); list.append(row);
+  }
+}
+for (const [id,h] of Object.entries(hosts)) {
+  const row=el("tr");
+  function cell(label,...nodes) { const td=el("td"); td.dataset.label=label; td.append(...nodes); row.append(td); }
+  const button=el("button",h.name,"host-link"); button.dataset.host=id;
+  cell("Host",button,el("small",h.role));
+  cell("Telemetry",el("span","Reporting","state good"),el("small",h.age+"s ago"));
+  cell("Worker capacity",el("span",h.available===null?"Stale":"Fresh",h.available===null?"warn":""),el("small",h.cap+"s ago"));
+  if (h.available===null) cell("Available memory",el("span","Unknown","muted"));
+  else {
+    const meter=el("span",undefined,"meter"); meter.setAttribute("aria-hidden","true");
+    const bar=el("i"); bar.style.width=(h.available/h.total*100)+"%"; meter.append(bar);
+    cell("Available memory",el("span",h.available+" GiB"),meter);
+  }
+  cell("Dispatch",el("span",h.dispatch,"state "+(id==="mini"?"warn":id==="b"?"good":"")));
+  byId("host-rows").append(row);
+}
+function showDialog(scope,title,values,note) {
+  byId("detail-actions").replaceChildren(); byId("detail-scope").textContent=scope;
+  byId("detail-title").textContent=title; byId("detail-note").textContent=note;
+  rows(byId("detail-list"),values); if (!dialog.open) dialog.showModal(); byId("close").focus();
+}
+function action(label,fn) {
+  const b=el("button",label,"btn"); b.onclick=fn; byId("detail-actions").append(b);
+}
+function inspect(id) {
+  const h=hosts[id];
+  showDialog(h.role,h.name,[["Host report",h.age+"s ago"],["Worker capacity",h.cap+"s ago · "+(h.available===null?"Stale":"Fresh")],["Dispatch",h.dispatch],["Configured memory",h.total+" GB"],["Observed physical memory",h.total+" GiB"],["Available memory",h.available===null?"Unknown":h.available+" GiB"],["Memory pressure",h.pressure],["Logical CPUs / 1 min load",h.cpu+" / "+h.load],["Resident revision",h.model],["Reservation",h.hold],["Dependencies",h.service]],"");
+  action("View maintenance",()=>{dialog.close();byId("target").value=id;selectView("maintenance");byId("target").focus();});
+}
+function maintenance() {
+  const id=byId("target").value,h=hosts[id];
+  rows(byId("maintenance-state"),[["Dispatch",h.dispatch],["Reservation",h.hold],["Drain state","Open to new work"]]);
+  byId("component").textContent=id==="mini"?"Native Mini controller":"Native Studio worker";
+  const reasons = {
+    drain: "",
+    resume: "This host is already open to new work.",
+    unload: "Unload requires a drained, idle host with a confirmed resident revision.",
+    retry: "No dependency has exhausted its recovery attempts."
+  };
+  const hostReason = reasons[byId("host-action").value];
+  byId("host-reason").textContent=hostReason;
+  byId("review-drain").disabled=Boolean(hostReason);
+  const releaseReason=byId("release-action").value==="stage" ? "" :
+    "Drain the target and wait for all reservations to clear before changing the running release.";
+  byId("release-reason").textContent=releaseReason;
+  byId("review-stage").disabled=Boolean(releaseReason);
+}
+function selectView(view) {
+  for (const button of document.querySelectorAll("[data-view]")) {
+    const active=button.dataset.view===view; button.setAttribute("aria-pressed",String(active));
+    byId(button.dataset.view).hidden=!active;
+  }
+  maintenance();
+}
+document.addEventListener("click",e=>{
+  const host=e.target.closest("[data-host]"); if(host) inspect(host.dataset.host);
+  const view=e.target.closest("[data-view]"); if(view) selectView(view.dataset.view);
+});
+document.querySelector(".rail .current").onclick=()=>selectView("overview");
+byId("close").onclick=()=>dialog.close();
+for (const id of ["target","host-action","release-action"]) byId(id).onchange=maintenance;
+byId("inspect-services").onclick=()=>inspect(byId("target").value);
+byId("inspect-pair").onclick=()=>showDialog("Studio pair","Paired inference",[["Status","Waiting for capacity"],["Studio A","Fresh · Rank idle"],["Studio B","Fresh · Rank idle"],["Transport evidence","No transfer receipt"]],"Studio A holds a single-host inference reservation.");
+for (const verb of ["drain","stage"]) byId("review-"+verb).onclick=()=>{
+  const h=hosts[byId("target").value],stage=verb==="stage";
+  const fields=[["Target",h.name],["Current reservation",h.hold]];
+  if(stage) fields.push(["Component",byId("component").textContent],["Candidate / predecessor","4d1b7ac2… / 79f2ed60…"]);
+  showDialog("Maintenance review",stage?"Stage signed release":"Drain host",fields,stage?"Staging verifies the signed local candidate. This design preview can only display the review.":"Draining prevents new work. Active reservations finish or clean up before the host is idle. This design preview can only display the review.");
+};
+byId("mobile-menu").onclick=()=>{
+  showDialog("Workspace","Navigation",[],"");
+  const chat=el("a","Chat design ↗","btn");chat.href="design.md#desktop";byId("detail-actions").append(chat);
+  for (const b of document.querySelectorAll("[data-view]")) action(b.textContent,()=>{dialog.close();selectView(b.dataset.view);b.focus();});
+};
+maintenance();
+</script>
+</body>
+</html>

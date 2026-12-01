@@ -38,6 +38,29 @@ TRIAL_PROFILE = json.loads(os.environ["FIOS_CHAT_TRIAL_PROFILE"]) if os.environ.
 
 
 class StreamDeadlineTests(unittest.TestCase):
+    def test_cluster_settings_and_inventory_bridge_require_admin(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from backend import core
+
+        handler = object.__new__(core.Handler)
+        handler.path = "/chat"
+        handler.chat_cookie = lambda: None
+        handler.reply = Mock()
+        handler.chat_reply = Mock()
+        handler.server = SimpleNamespace(chat=Mock())
+        for role in ("user", None, "admin"):
+            with self.subTest(role=role):
+                handler.chat_get(role)
+                page = handler.reply.call_args.args[1]
+                for marker in (b'id="inventory"', b'Chat Settings', b'href="/cluster"'):
+                    self.assertEqual(marker in page, role == "admin")
+                self.assertIn(b'id="history"', page)
+                if role != "admin":
+                    handler.chat_result("submit", {"inventory": True, "role": "admin"}, role=role)
+                    handler.chat_reply.assert_called_with(403, {"reason": "forbidden"})
+                    handler.server.chat.call.assert_not_called()
+
     def test_art_reads_are_bounded_and_do_not_starve_cancellation(self):
         from threading import BoundedSemaphore
         from types import SimpleNamespace
@@ -233,6 +256,102 @@ class ChatWebTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_workspace_navigation_labels_and_destinations_are_consistent(self):
+        for path, current in (("/", None), ("/chat", None), ("/projects", None), ("/cluster", "/cluster")):
+            status, headers, body = self.request("GET", path)
+            self.assertEqual(status, 200)
+            navigation = re.search(rb'<nav [^>]*class="workspace-links"[^>]*>(.*?)</nav>', body, re.DOTALL)
+            self.assertIsNotNone(navigation, path)
+            links = navigation[1]
+            self.assertEqual(re.findall(rb'<a href="([^"]+)"[^>]*>([^<]+)</a>', links),
+                             [(b"/chat", b"New Chat"), (b"/cluster", b"Admin")])
+            self.assertIn(b'id="sidebar-project-toggle"', links)
+            self.assertIn(b'title="New Project"', links)
+            self.assertIn(b'aria-label="Recent chats"', links)
+            selected = re.findall(rb'<a href="([^"]+)"[^>]*aria-current="page"', links)
+            self.assertEqual(selected, [current.encode()] if current else [])
+            if path in ("/", "/chat"):
+                self.assertIn(b'id="composer"', body)
+                self.assertIn("img-src 'self' blob:", headers["Content-Security-Policy"])
+            else:
+                self.assertNotIn(b'id="composer"', body)
+
+    def test_thinking_selection_is_bound_to_qualified_profile_and_retry(self):
+        profile = Profile.parse({**DEFAULT_TRIAL_PROFILE, "alias": "coding", "host_class": "m3-ultra-studio",
+                                 "context": 2048, "output": 768,
+                                 "settings": {"temperature": 0, "thinking_budgets":
+                                              dict(low=64, medium=128, high=256, **{"extra-high": 512})}})
+        self.catalog.record(profile, dict(slot="studio-a", peak_bytes=1000, passed=True, synthetic=True))
+        self.catalog.change("coding", None, profile.revision, synthetic=True)
+        catalog = self.bridge.call("catalog", {})
+        self.assertEqual(set(catalog["aliases"]["coding"]["thinking"]), {"low", "medium", "high", "extra-high"})
+        conversation = self.bridge.call("create", {"key": "thinking-test"})["id"]
+        request = dict(id=conversation, incarnation=catalog["incarnation"], key="thinking-request", parent=None,
+                       alias="coding", prompt="Write a short Python function.", inventory=False, thinking="high")
+        receipt = self.bridge.call("submit", request)
+        self.assertEqual(self.bridge.call("submit", request), receipt)
+        with self.assertRaisesRegex(BridgeError, "conflict"):
+            self.bridge.call("submit", {**request, "thinking": "extra-high"})
+        with self.assertRaisesRegex(BridgeError, "thinking_unavailable"):
+            self.bridge.call("submit", {**request, "key": "thinking-mini", "alias": "general-chat",
+                                       "id": self.bridge.call("create", {"key": "new-mini-thread"})["id"]})
+        with self.scheduler.dispatch.conversations.transaction(write=False) as db:
+            intent = json.loads(db.execute("SELECT intent FROM jobs WHERE id=?", (receipt["job"],)).fetchone()[0])
+            self.assertEqual(intent["thinking"], "high")
+            self.assertEqual(intent["profile"], profile.revision)
+
+    def test_chat_art_never_uses_an_unselected_campaign(self):
+        from types import SimpleNamespace
+        from backend.job_protocol import OWNER
+        from backend.project_art import ArtService
+        from backend.projects import ProjectStore
+
+        chats = self.scheduler.dispatch.conversations
+        projects = ProjectStore(chats)
+        thread = self.bridge.call("create", {"key": "private-art-chat"})["id"]
+        other = self.bridge.call("create", {"key": "unrelated-chat"})["id"]
+        slot = "studio-a"
+        profile = "f" * 64
+        qualification = SimpleNamespace(profiles={slot: profile},
+                                        active=lambda db, candidate: (profile, 2) if candidate == slot else None)
+        self.scheduler.art_service = ArtService(self.scheduler, qualification, {slot: 1000})
+        generation = self.bridge.call("project-chat-art-options", {"project": thread, "edition": "campaign"})
+        request = dict(project=thread, edition="campaign", style="fantasy", ratio="1:1", resolution="low",
+                       brief="An empty cloister at dawn", subjects=[], key="chat-art", seed=5,
+                       incarnation=generation["generation"])
+        started = self.bridge.call("project-chat-art-submit", request)
+        self.assertEqual(started, self.bridge.call("project-chat-art-submit", request))
+        text = self.bridge.call("submit", dict(id=thread, key="after-image", parent=None,
+                                              alias="general-chat", prompt="Describe the cloister.",
+                                              inventory=False, incarnation=generation["generation"]))
+        route = "/api/v1/chat/workspace/"
+        status, _, body = self.request("GET", route + thread)
+        self.assertEqual(status, 200)
+        page = json.loads(body)
+        self.assertEqual([(item["kind"], item["id"]) for item in page["items"]],
+                         [("image", started["request"]), ("turn", text["job"])])
+        self.assertEqual(page["items"][1]["turn"]["prompt"], "Describe the cloister.")
+        self.assertIsNone(page["before"])
+        older = json.loads(self.request("GET", route + thread + "?before=" + text["job"])[2])
+        self.assertEqual(older["items"], page["items"][:1])
+        foreign = json.loads(self.request("GET", route + other + "?before=" + text["job"])[2])
+        self.assertEqual(foreign["items"], [])
+        self.assertEqual(self.bridge.call("project-chat-art-history", {"project": other})["items"], [])
+        with self.assertRaises(BridgeError):
+            self.bridge.call("project-chat-art-image", {"project": other, "request": started["request"]})
+        self.assertEqual(self.bridge.call("project-list", {"before": None})["items"], [])
+        self.bridge.call("delete", {"id": thread})
+        self.assertEqual(self.scheduler.jobs.get(OWNER, started["job"])["state"], "cancelled")
+
+        project = projects.handle(OWNER, "create", dict(title="Campaign", kind="campaign", key="campaign"), None)["id"]
+        bound = self.bridge.call("create", {"key": "bound-art-chat", "project": project})["id"]
+        result = self.bridge.call("project-chat-art-submit", {**request, "project": bound, "key": "campaign-art"})
+        self.assertEqual(self.bridge.call("project-art-history", {"project": project})["items"][0]["request"],
+                         result["request"])
+        self.bridge.call("delete", {"id": bound})
+        self.assertEqual(self.bridge.call("project-art-history", {"project": project})["items"][0]["request"],
+                         result["request"])
+
     @unittest.skipUnless(os.environ.get("FIOS_PROJECT_TEST_WEBKIT"), "macOS Project WebKit acceptance only")
     def test_projects_page_in_webkit(self):
         from backend.job_protocol import OWNER
@@ -242,6 +361,7 @@ class ChatWebTests(unittest.TestCase):
         projects = ProjectStore(store)
         project = projects.handle(OWNER, "create", {"title": "Benchmark", "kind": "campaign", "key": "bench"},
                                   TRIAL_POLICY_REVISION)["id"]
+        store.create(OWNER, "folder-chat", project=project)
         with store.transaction() as db:
             for index in range(1000):
                 projects.save(db, project, dict(entry=None, parent=None, kind="note", session=None,
@@ -374,7 +494,7 @@ class ChatWebTests(unittest.TestCase):
     def test_search_preview_confirmation_and_stop(self):
         status, _, html = self.request("GET", "/chat")
         self.assertEqual(status, 200)
-        self.assertIn(b'id="web-search" type="checkbox" checked', html)
+        self.assertIn(b'id="web-search" type="checkbox" disabled', html)
         script = os.environ.get("FIOS_SEARCH_TEST_WEBKIT")
         if script:
             from backend.job_protocol import OWNER
@@ -473,9 +593,9 @@ class ChatWebTests(unittest.TestCase):
 
         self.scheduler.art_service = SimpleNamespace(
             available=lambda swap=False, likeness=False: None if swap else "b" * 32, handle=art_action)
-        # Navigate without a hash to exercise automatic campaign selection.
+        # Exercise generation from an explicitly selected campaign bookmark.
         subprocess.run([os.environ["FIOS_ART_TEST_WEBKIT"],
-                        f"http://127.0.0.1:{self.web_port}/image", "1100"], check=True, timeout=15)
+                        f"http://127.0.0.1:{self.web_port}/image#{project}", "1100"], check=True, timeout=15)
         self.assertEqual(len(submitted), 1)
         self.assertEqual((submitted[0]["brief"], submitted[0]["resolution"], submitted[0]["ratio"]),
                          ("A quiet market under a mountain.", "high", "16:9"))
@@ -497,7 +617,7 @@ class ChatWebTests(unittest.TestCase):
             return image
         self.scheduler.art_service = SimpleNamespace(handle=lookup)
         _, page_headers, html = self.request("GET", "/projects")
-        self.assertIn("img-src blob:", page_headers["Content-Security-Policy"])
+        self.assertIn("img-src 'self' blob:", page_headers["Content-Security-Policy"])
         token = re.search(rb'name="chat-csrf" content="([0-9a-f]+)"', html)[1].decode()
         headers = {"Origin": f"http://127.0.0.1:{self.web_port}", "Content-Type": "application/json",
                    "Cookie": f"fios-chat={token}", "X-Chat-CSRF": token}
@@ -668,7 +788,7 @@ class ChatWebTests(unittest.TestCase):
     def test_native_worker_browser_history_and_denied_writes(self):
         status, headers, html = self.request("GET", "/chat")
         self.assertEqual(status, 200)
-        self.assertIn(b"Private chat", html)
+        self.assertIn("<title>Chat · fios</title>".encode(), html)
         self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
         token = re.search(rb'name="chat-csrf" content="([0-9a-f]+)"', html)[1].decode()
         valid = {"Origin": f"http://127.0.0.1:{self.web_port}",
@@ -695,6 +815,7 @@ class ChatWebTests(unittest.TestCase):
 
         _, _, content = self.request("GET", "/api/v1/chat/catalog")
         catalog = json.loads(content)
+        self.assertIs(catalog["projects"], True)
         self.assertTrue(catalog["aliases"]["general-chat"]["available"])
         self.assertFalse(catalog["aliases"]["coding"]["available"])
         self.assertEqual(catalog["aliases"]["large-moe"],
@@ -756,6 +877,27 @@ class ChatWebTests(unittest.TestCase):
                                 capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         print(result.stdout.strip(), flush=True)
+
+    @unittest.skipUnless(os.environ.get("FIOS_CHAT_TEST_WEBKIT"), "macOS WebKit acceptance only")
+    def test_regular_user_outage_and_recovery_in_webkit(self):
+        from unittest.mock import patch
+        from backend.core import Handler
+
+        # Exercise the future user view on an isolated server. The installed
+        # preview continues to authenticate only the single local operator.
+        render_chat = Handler.chat_get
+        with patch.object(Handler, "chat_get", lambda handler, role: render_chat(handler, "user")):
+            with create_server(self.root, 0, chat=self.bridge) as server:
+                thread = Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    result = subprocess.run([os.environ["FIOS_CHAT_TEST_WEBKIT"],
+                                             f"http://127.0.0.1:{server.server_port}/chat", "--user-outage"],
+                                            capture_output=True, text=True, timeout=20)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                finally:
+                    server.shutdown()
+                    thread.join()
 
     def test_worker_executes_and_reconciles_via_native_channel(self):
         from agent.inference_worker import InferenceWorker

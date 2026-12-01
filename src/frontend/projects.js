@@ -82,38 +82,47 @@ function appendChoice(list, label, handler) {
   list.append(row);
 }
 
+const photoLink = /^#([a-f0-9]{32})\/photos$/.exec(location.hash);
+const sourceLink = /^#([a-f0-9]{32})\/source\/([a-f0-9]{32})$/.exec(location.hash);
+const draftLink = /^#([a-f0-9]{32})\/draft\/([a-f0-9]{32})$/.exec(location.hash);
 const directImagePage = location.pathname === "/image";
+if (directImagePage && !location.hash) location.replace("/chat#create-image");
 
 async function loadProjects(before = null, target = null) {
-  const page = await api("list", { before });
+  let page;
+  try {
+    page = await api("list", { before });
+  } catch (error) {
+    // The installed legacy controller rejects the valid initial list request.
+    if (before !== null || !["invalid", "route"].includes(error.message)) throw error;
+    byId("library-empty").hidden = true;
+    status.textContent = "Projects are temporarily unavailable.";
+    return;
+  }
   const list = byId("projects");
   if (!before) list.replaceChildren();
   for (const item of page.items) appendChoice(list, item.title, () => openProject(item));
+  byId("library-empty").hidden = list.childElementCount > 0;
   projectsCursor = page.next;
   byId("more-projects").hidden = !page.next;
-  if (directImagePage && !target) {
-    const campaign = page.items.find(item => item.kind === "campaign");
-    if (campaign) await openProject(campaign);
-    else if (page.next) await loadProjects(page.next);
-    else status.textContent = "Create a campaign in Projects to start generating images.";
-    return;
-  }
   if (target) {
     const item = page.items.find(({ id }) => id === target);
     if (item) await openProject(item);
     else if (page.next) await loadProjects(page.next, target);
-    else if (directImagePage) status.textContent = "This campaign is unavailable. Choose a campaign in Projects.";
+    else if (directImagePage) status.textContent = "This Project is unavailable. Choose another Project.";
   }
 }
 
 async function openProject(item) {
   resetArt();
   project = item;
-  location.hash = item.id;
-  if (directImagePage && item.kind !== "campaign") {
-    status.textContent = "Choose a campaign in Projects to create an image.";
+  history.replaceState(null, "", "#" + item.id);
+  const supportsCampaignTools = ["general", "campaign"].includes(item.kind);
+  if (directImagePage && !supportsCampaignTools) {
+    status.textContent = "Choose a Project with image tools.";
     return;
   }
+  byId("title").hidden = false;
   byId("title").textContent = item.title;
   byId("image-project-link").href = "/projects#" + item.id;
   byId("project-title").value = item.title;
@@ -122,12 +131,12 @@ async function openProject(item) {
   byId("query").value = query = "";
   status.textContent = "";
   editEntry(null);
-  byId("open-art-studio").hidden = item.kind !== "campaign";
+  byId("open-art-studio").hidden = !supportsCampaignTools;
   byId("workspace").classList.remove("image-studio-open");
-  byId("open-art-tools").hidden = item.kind !== "campaign";
+  byId("open-art-tools").hidden = !supportsCampaignTools;
   byId("campaign-art").classList.remove("art-tools-mode");
-  byId("open-art-studio").textContent = "Create image";
-  byId("campaign-art").hidden = item.kind !== "campaign";
+  byId("open-art-studio").textContent = "Create Image";
+  byId("campaign-art").hidden = !supportsCampaignTools;
   byId("campaign-art").open = false;
   byId("art-form").reset();
   artSubjects = [];
@@ -143,17 +152,21 @@ async function openProject(item) {
   byId("art-preview").textContent = "";
   byId("art-status").textContent = "";
   if (directImagePage) {
-    setArtMode(false);
+    setArtMode(photoLink?.[1] === item.id);
     return;
   }
   await loadEntries();
-  byId("narration").hidden = item.kind !== "campaign";
+  byId("narration").hidden = !supportsCampaignTools;
   byId("review-draft").hidden = true;
   byId("stop-generation").hidden = true;
   byId("generation-sources").replaceChildren();
   writing = null;
   writingOptions = null;
-  if (item.kind === "campaign") await openNarration(item.id);
+  if (supportsCampaignTools) await openNarration(item.id);
+  if (sourceLink?.[1] === item.id) {
+    const selected = await api("read", {project: item.id, entry: sourceLink[2]});
+    if (project?.id === item.id) editEntry(selected);
+  }
 }
 
 async function loadEntries(before = null) {
@@ -205,7 +218,7 @@ function editEntry(item) {
   byId("session").disabled = Boolean(item);
   byId("entry-title").value = item?.title ?? "";
   byId("entry-body").value = item?.body ?? "";
-  byId("history").hidden = !item;
+  byId("revision-history").hidden = !item;
   byId("more-revisions").hidden = true;
   byId("revisions").replaceChildren();
   const source = byId("source");
@@ -240,13 +253,6 @@ async function loadRevisions(before = null) {
   byId("more-revisions").hidden = !response.next;
 }
 
-submit("create", async () => {
-  const title = byId("new-title").value;
-  const kind = byId("new-kind").value;
-  const result = await write("create", { title, kind });
-  byId("create").reset();
-  await loadProjects(null, result.id);
-});
 submit("settings", async () => {
   const item = project;
   const title = byId("project-title").value;
@@ -254,6 +260,7 @@ submit("settings", async () => {
   Object.assign(item, { title, version: result.version });
   if (project === item) byId("title").textContent = title;
   await loadProjects();
+  window.fiosSidebar.refreshProjects();
 });
 submit("preferences", async () => {
   const item = project;
@@ -263,6 +270,7 @@ submit("preferences", async () => {
   item.settings.preferences = preferences;
   status.textContent = "Preferences saved.";
   await loadProjects();
+  window.fiosSidebar.refreshProjects();
 });
 submit("search", async () => {
   query = byId("query").value.trim();
@@ -283,7 +291,7 @@ submit("edit", async () => {
 });
 click("delete-project", async () => {
   const item = project;
-  if (!confirm("Delete this Project and its notes? Source chats remain in Private chat.")) return;
+  if (!confirm("Delete this Project and its notes? Source chats remain in chat history.")) return;
   await write("delete", { project: item.id, version: item.version });
   if (project === item) {
     resetArt();
@@ -291,19 +299,24 @@ click("delete-project", async () => {
     entry = null;
     await openCodeTools(null);
     location.hash = "";
-    byId("title").textContent = "Choose a Project";
+    byId("title").hidden = true;
     byId("workspace").hidden = true;
   }
   status.textContent = "Project deleted.";
   await loadProjects();
+  window.fiosSidebar.refreshProjects();
 });
-click("history", () => loadRevisions());
+click("revision-history", () => loadRevisions());
 click("more-revisions", () => loadRevisions(revisionsCursor));
 click("more-projects", () => loadProjects(projectsCursor));
 click("more-entries", () => loadEntries(entriesCursor));
 click("new-entry", async () => { editEntry(null); byId("entry-title").focus(); });
 byId("entry-kind").addEventListener("change", sessionField);
-loadProjects(null, /^#([0-9a-f]{32})$/.exec(location.hash)?.[1]).catch(problem);
+window.addEventListener("hashchange", () => {
+  const id = /^#([a-f0-9]{32})$/.exec(location.hash)?.[1];
+  if (id && id !== project?.id) loadProjects(null, id).catch(problem);
+});
+loadProjects(null, photoLink?.[1] ?? draftLink?.[1] ?? sourceLink?.[1] ?? /^#([0-9a-f]{32})$/.exec(location.hash)?.[1]).catch(problem);
 
 
 function codeStorage(view) {
@@ -311,7 +324,7 @@ function codeStorage(view) {
 }
 
 async function openCodeTools(item) {
-  const view = project?.kind === "coding" && item?.kind === "source"
+  const view = ["coding", "general"].includes(project?.kind) && item?.kind === "source"
     ? { project: project.id, entry: item.id, revision: item.revision }
     : null;
   codeView = view;
@@ -700,7 +713,8 @@ async function openNarration(id) {
   writingOptions = options;
   updateModes();
   byId("generation-status").textContent = byId("project-model").value ? "" : "No qualified model for this mode.";
-  const saved = sessionStorage.getItem(generationKey(id));
+  const saved = draftLink?.[1] === id ? JSON.stringify({project: id, job: draftLink[2]})
+    : sessionStorage.getItem(generationKey(id));
   if (saved) {
     writing = JSON.parse(saved);
     await monitorDraft(writing);
@@ -1127,7 +1141,7 @@ function setArtMode(tools) {
   // Switching modes drops any prepared action so a private prompt cannot
   // inherit a character, portrait or sharing decision from the tools.
   byId("art-form").dispatchEvent(new Event("input"));
-  byId("art-heading").textContent = tools ? "Artwork tools" : "Create image";
+  byId("art-heading").textContent = tools ? "Artwork tools" : "Create Image";
   panel.open = true;
 }
 
@@ -1139,8 +1153,8 @@ click("open-art-tools", async () => setArtMode(true));
 byId("campaign-art").addEventListener("toggle", () => {
   const open = byId("campaign-art").open;
   byId("workspace").classList.toggle("image-studio-open", open);
-  byId("open-art-studio").textContent = open ? "Back to Project" : "Create image";
-  byId("open-art-tools").hidden = open || project?.kind !== "campaign";
+  byId("open-art-studio").textContent = open ? "Back to Project" : "Create Image";
+  byId("open-art-tools").hidden = open || !["campaign", "general"].includes(project?.kind);
   if (open) {
     loadArtOptions().catch(problem);
     byId("art-brief").focus();

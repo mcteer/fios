@@ -1,11 +1,13 @@
 """Placement and lease transitions. Acquire enrollment authority before the job DB."""
 
 import json
+import os
+from pathlib import Path
 import secrets
 
 from .enrollment import Rejected, STUDIOS
 from .code_service import RESOURCE as SANDBOX, RESOURCES as PROJECT_CODE, REVIEW_RESOURCE
-from .inventory import read_services, valid_service_report
+from .inventory import active_artifact, read_node, read_services, valid_service_report
 from .job_ledger import ACTIVE, PROFILES, RESIDENT, encoded, identifier, integer, usage_counts
 from .model_catalog import RESEARCH_ALIAS, RESEARCH_FLOOR
 from .moe_measurements import rank_phases
@@ -15,8 +17,24 @@ from .project_art import RESOURCE as ART
 from .pair_trial import PAIR_ONLY, digest, paired_rdma, recipe_name, recipes, transport_observation, trial_measurement
 
 LEASE = 15
-IDLE = 60
+IDLE = 5 * 60
 MIB = 1024**2
+
+
+def installed_core_observations(root, artifact):
+    if active_artifact(artifact) is None or root.name != artifact:
+        return None
+    config = root / "operations-observations.json"
+    if not config.exists():
+        return None
+    data = json.loads(config.read_bytes())
+    if (not isinstance(data, dict) or data.keys() != {"core_observations"}
+            or not isinstance(data["core_observations"], str)):
+        raise ValueError("Invalid installed operations observation configuration")
+    directory = Path(data["core_observations"])
+    if not directory.is_absolute():
+        raise ValueError("Core observations require an absolute path")
+    return directory
 
 
 class Scheduler:
@@ -46,6 +64,9 @@ class Scheduler:
         self.capacity = {}
         self.service_reports = {}
         self.operations_directory = None
+        self.core_observations_directory = installed_core_observations(
+            Path(__file__).resolve().parents[2], os.environ.get("FIOS_ACTIVE_ARTIFACT"))
+        self.operations_sample_at = None
         self.recovery_budget = None
         self.operation_keys = {}
         self.release_keys = {}
@@ -54,6 +75,8 @@ class Scheduler:
         self.cleaned = {}
         with self.enrollment.lock, self.jobs.transaction() as db:
             self.operations = Operations(jobs) if Operations.installed(db) else None
+            if self.operations:
+                Operations.initialize_samples(db)
             # Persist holds, but never reuse elapsed deadlines or grants after restart.
             for row in db.execute("SELECT * FROM jobs WHERE state IN ('preparing','running')").fetchall():
                 self.stop(db, row, "failed", "core_restart")
@@ -184,6 +207,17 @@ class Scheduler:
 
             invalidate = self.catalog.invalidate_runtime_promotions if self.catalog else None
             self.releases.service(self.operations, fresh=ready, invalidate=invalidate)
+        if self.operations and self.operations_directory:
+            now = int(self.enrollment.wall())
+            at = now // 30 * 30
+            if self.operations_sample_at != at:
+                core_directory = self.core_observations_directory or self.operations_directory
+                core = read_node(core_directory, "fios-core", now)
+                with self.enrollment.lock:
+                    hosts = self.enrollment.snapshot() | {"fios-core": core}
+                    self.operations.sample_hosts(at, {slot: host["observation"] for slot, host in hosts.items()
+                                                       if host["state"] == "reporting"})
+                self.operations_sample_at = at
 
     def set_capacity(self, slot, session, data):
         sample, _ = self.enrollment.observations.get(slot, (None, 0))
@@ -427,6 +461,7 @@ class Scheduler:
             raise Rejected("operations_unavailable", 503)
         with self.enrollment.lock:
             observations = {}
+            inventory = self.enrollment.snapshot()
             for slot in ("fios-core", *STUDIOS):
                 report = self.capacity.get(slot)
                 fresh = self.fresh(slot)
@@ -434,7 +469,11 @@ class Scheduler:
                 dependencies = self.dependencies(slot)
                 if fresh and self.clock() - fresh["received"] >= 10:
                     fresh = None
+                installed = (active_artifact(os.environ.get("FIOS_ACTIVE_ARTIFACT")) if slot == "fios-core" else
+                             (inventory[slot]["observation"] or {}).get("active_artifact")
+                             if inventory[slot]["state"] == "reporting" else None)
                 observations[slot] = {
+                    "active_artifact": installed,
                     "last_report_at": report["received_wall"] if report else None,
                     "fresh": fresh is not None,
                     "available_bytes": fresh["available"] if fresh else None,
@@ -448,6 +487,7 @@ class Scheduler:
                     "ready_at": self.resume_ready_at(slot, ready),
                 }
             result = self.operations.snapshot("admin", observations=observations)
+            result["image_generation"] = bool(self.art_service and self.art_service.available())
             if getattr(self, "search", None):
                 with self.jobs.transaction(write=False) as db:
                     result["search"] = {"dispatch_count": db.execute(
@@ -591,19 +631,29 @@ class Scheduler:
 
     def poll(self, db, slot, session, *, pair_capable=False, large_capable=False, research_capable=False):
         hold = db.execute("SELECT * FROM holds WHERE slot=?", (slot,)).fetchone()
-        if hold is None and self.fresh(slot) and not self.jobs.restoring(db):
-            self.allocate(db, slot, pair_capable=pair_capable, large_capable=large_capable,
-                          research_capable=research_capable)
-            hold = db.execute("SELECT * FROM holds WHERE slot=?", (slot,)).fetchone()
-            cap = self.fresh(slot)
-            draining = self.operations.draining(db) if self.operations else set()
-            if (hold is None and slot not in draining and cap["revision"]
-                    and self.clock() - cap["idle"] >= IDLE):
+        cap = self.fresh(slot)
+        if hold is None and cap and not self.jobs.restoring(db):
+            draining = self.operations is not None and slot in self.operations.draining(db)
+            mini = self.catalog.active(db, "general-chat") if slot == "fios-core" and self.catalog else None
+            if mini and self.dispatch and mini["policy"] != self.dispatch.policy_revision:
+                mini = None
+            warm_mini = mini and cap["revision"] == mini["revision"]
+            idle_expired = slot != "fios-core" and self.clock() - cap["idle"] >= IDLE
+            inactive_mini = slot == "fios-core" and not warm_mini
+            pressured = cap["pressure"] in ("warning", "critical")
+            if cap["revision"] and (pressured or (not draining and (idle_expired or inactive_mini))):
                 db.execute("INSERT INTO holds(slot,session,grant,epoch,lease,kind,revision) "
                            "VALUES (?,?,?,?,?,'unload',?)",
                            (slot, session, secrets.token_hex(16), self.epoch,
                             self.clock() + LEASE, cap["revision"]))
-                hold = db.execute("SELECT * FROM holds WHERE slot=?", (slot,)).fetchone()
+            elif not draining:
+                self.allocate(db, slot, pair_capable=pair_capable, large_capable=large_capable,
+                              research_capable=research_capable)
+            hold = db.execute("SELECT * FROM holds WHERE slot=?", (slot,)).fetchone()
+            if hold is None and mini and not draining and not cap["revision"] and cap["pressure"] == "normal":
+                # Preload only the qualified Mini profile with fresh admission capacity.
+                if self.admission_capacity(slot) and cap["available"] >= mini["peaks"][slot]:
+                    return {"action": "wait", "delay": 2, "preload": mini["revision"]}
         if hold is None:
             return {"action": "wait", "delay": 2}
         if hold["kind"] == "cleanup":
@@ -652,6 +702,8 @@ class Scheduler:
             result["defensive_review"] = intent["sandbox"]["model"]
         if intent["resource_class"] == "inference":
             profile = self.inference_profile(db, intent)
+            if "thinking" in intent:
+                result["thinking"] = intent["thinking"]
             project_work = "qualification" in intent
             if project_work or intent.get("web_search"):
                 result["project_context"] = True
@@ -828,6 +880,11 @@ class Scheduler:
             counts = usage_counts(data.get("usage", {}), intent["tokens"], input_limit=input_limit)
             settlement = dict(session=session, grant=grant, epoch=self.epoch,
                               result=data["result"], usage=counts)
+            if "resident" in data:
+                if (data["result"] != "ok" or not profile or paired or trial
+                        or data["resident"] != profile["revision"]):
+                    raise Rejected("resident_authority", 409)
+                settlement["resident"] = data["resident"]
             if "trial_measurement" in data:
                 if not trial and not large:
                     raise Rejected("trial_measurement_authority", 403)
@@ -877,6 +934,11 @@ class Scheduler:
                 if receipts[slot] != settlement:
                     raise Rejected("conflict", 409)
                 return {"accepted": True}
+            if "resident" in settlement:
+                capacity = self.fresh(slot)
+                if (not capacity or settlement["resident"] != capacity["revision"]
+                        or capacity["pressure"] != "normal"):
+                    raise Rejected("resident_authority", 409)
         self.require_grant(hold, row, session, grant)
         if operation in ("ready", "renew"):
             capacity = self.fresh(slot)
@@ -947,7 +1009,13 @@ class Scheduler:
                 self.jobs.transition(db, job, "succeeded", "completed")
                 if profile:
                     self.dispatch.conversations.reconcile(db)
-                db.execute("UPDATE holds SET kind='cleanup',grant=NULL WHERE job=?", (job,))
+                if "resident" in data:
+                    # A completed single-model request has no concurrent execution.
+                    # Retain its verified process and start the idle clock at settlement.
+                    db.execute("DELETE FROM holds WHERE slot=? AND job=?", (slot, job))
+                    self.capacity[slot]["idle"] = self.clock()
+                else:
+                    db.execute("UPDATE holds SET kind='cleanup',grant=NULL WHERE job=?", (job,))
             return {"accepted": True}
         return {}
 

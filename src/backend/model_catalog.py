@@ -13,11 +13,23 @@ from .pair_trial import PAIR_ONLY, digest, paired_rdma, transport_observation
 
 LARGE_ALIAS = "large-moe"
 RESEARCH_ALIAS = "deep-research"
+RESEARCH_DEFAULT_THINKING = "high"
 RESEARCH_FLOOR = 32 * 1024**3
 LARGE_DEADLINE = 900
 ALIASES = ("general-chat", "coding", "paired-coding", LARGE_ALIAS)
 MODEL_ALIASES = (*ALIASES, RESEARCH_ALIAS)
 MINI_CEILING = 6_000_000_000
+THINKING_EFFORTS = {"low": "low", "medium": "medium", "high": "xhigh", "extra-high": "xhigh"}
+
+
+def thinking_settings(profile, level):
+    """Resolve a requested level from the qualified profile, never from client budgets."""
+    if not isinstance(level, str) or level not in THINKING_EFFORTS:
+        raise Rejected("invalid")
+    budgets = (profile or {}).get("settings", {}).get("thinking_budgets", {})
+    if level not in budgets:
+        raise Rejected("thinking_unavailable", 409)
+    return THINKING_EFFORTS[level], budgets[level]
 
 
 @dataclass(frozen=True)
@@ -119,7 +131,10 @@ class Profile:
         settings = document["settings"]
         allowed_settings = ({"temperature"}, {"temperature", "no_thinking"}) if paired else ({"temperature"},)
         if research:
-            allowed_settings = ({"temperature", "enable_thinking"},)
+            allowed_settings = ({"temperature", "enable_thinking"},
+                                {"temperature", "enable_thinking", "thinking_budgets"})
+        elif alias == "coding":
+            allowed_settings += ({"temperature", "thinking_budgets"},)
         if (not isinstance(settings, dict) or settings.keys() not in allowed_settings
                 or (research and settings["enable_thinking"] is not True)
                 or ("no_thinking" in settings and type(settings["no_thinking"]) is not bool)):
@@ -127,6 +142,15 @@ class Profile:
         temperature = settings["temperature"]
         if type(temperature) not in (int, float) or not 0 <= temperature <= 2:
             raise Rejected("invalid_profile")
+        if "thinking_budgets" in settings:
+            budgets = settings["thinking_budgets"]
+            if not isinstance(budgets, dict) or budgets.keys() != THINKING_EFFORTS.keys():
+                raise Rejected("invalid_profile")
+            ordered = [budgets[level] for level in THINKING_EFFORTS]
+            # Reserve output for the answer even when reasoning exhausts its budget.
+            if (any(type(value) is not int or not 1 <= value <= document["output"] - 256 for value in ordered)
+                    or ordered != sorted(set(ordered))):
+                raise Rejected("invalid_profile")
         manifest = encoded(document)
         return cls(hashlib.sha256(manifest.encode("ascii")).hexdigest(), manifest)
 

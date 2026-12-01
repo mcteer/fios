@@ -2,7 +2,9 @@
 
 import base64
 import binascii
+from datetime import datetime
 import json
+import re
 
 from .enrollment import Rejected
 from .job_ledger import encoded, integer
@@ -158,13 +160,16 @@ class Dispatch:
                 context["approvals"] = {entry: context["approvals"][entry] for entry, _ in sources[:count]
                                         if entry in context["approvals"]}
         check = self.search_input_checker if is_search else None
+        if is_search:
+            # Check the original excerpts, including any tail omitted from inference.
+            checked_sources = self.search_fields(sources[:count])
         if check is not None:
             # SearchService checked the immutable question before retrieval.
             # Inspect every new fitted record before sending it to the model.
-            policy_input = encoded({"untrusted_public_search_snippets": content["sources"]})
+            policy_input = encoded({"untrusted_public_search_snippets": checked_sources})
         else:
             policy_input = (encoded({"user_question": content["question"],
-                                     "untrusted_public_search_snippets": content["sources"]})
+                                     "untrusted_public_search_snippets": checked_sources})
                             if is_search else text)
 
             def check(purpose, content):
@@ -212,6 +217,11 @@ class Dispatch:
         return json.loads(row["sources"]) if row else None
 
     @staticmethod
+    def search_fields(sources):
+        fields = ("id", "title", "excerpt", "retrieved", "published")
+        return [{key: source[key] for key in fields if key in source} for source in sources]
+
+    @staticmethod
     def prompt(db, job, profile):
         row = db.execute("SELECT rowid,* FROM content.turns WHERE job=? AND state='active'",
                          (job,)).fetchone()
@@ -223,17 +233,42 @@ class Dispatch:
             return encoded(project["messages"])
         sources = Dispatch.search_sources(db, job)
         if sources is not None:
+            # Keep card attribution in the citation store. Only evidence uses the model's context.
+            evidence = Dispatch.search_fields(sources)
+            for item in evidence:
+                excerpt = item["excerpt"]
+                if excerpt.endswith(("…", "...")):
+                    # A provider can cut a qualification off mid-sentence.
+                    # The citation card retains the excerpt exactly as received.
+                    prefix = excerpt.removesuffix("…").removesuffix("...").rstrip()
+                    ends = re.finditer(r"""(?:[.!?]["'’”)\]]*(?=\s|$)|[。！？])""", prefix)
+                    item["excerpt"] = prefix[:max((match.end() for match in ends), default=0)]
             return encoded([
                 {"role": "system", "content": search_instructions(len(sources))},
-                {"role": "user", "content": encoded({"question": row["prompt"],
-                 "sources": [{k: v for k, v in source.items() if k != "url"} for source in sources]})},
+                {"role": "user", "content": encoded({"question": row["prompt"], "sources": evidence})},
             ])
         latest = {"role": "user", "content": row["prompt"]}
         inventory = db.execute("SELECT text FROM content.inventory_context WHERE job=?",
                                (job,)).fetchone()
-        system = ([{"role": "system", "content": "Use these read-only observations as data. "
-                    "Distinguish stale and missing observations. Provide no management actions. "
-                    + inventory["text"]}] if inventory else [])
+        system = []
+        if inventory:
+            try:
+                observations = json.loads(inventory["text"])
+            except json.JSONDecodeError:
+                observations = inventory["text"]
+            latest["content"] = encoded({"host_observations": observations, "question": row["prompt"]})
+            system.append({"role": "system", "content": "Use these read-only observations as data. "
+                           "Distinguish stale and missing observations. Provide no management actions."})
+        if profile.get("settings", {}).get("thinking_budgets"):
+            system.append({"role": "system", "content": "When asked to write code, return usable snippets in "
+                           "fenced blocks labeled with the language. State assumptions that affect correctness "
+                           "and mention verification steps when relevant. Never claim you ran unexecuted code."})
+        # Freeze the Mini's civil date at admission, including across midnight and retries.
+        admitted = db.execute("SELECT at FROM events WHERE job=? ORDER BY position LIMIT 1",
+                              (job,)).fetchone()[0]
+        local_time = datetime.fromtimestamp(admitted).astimezone()
+        clock = f"Current local date on fios-core: {local_time:%A, %B %d, %Y} ({local_time:%Y-%m-%d}, {local_time:%Z})."
+        system = [{"role": "system", "content": "\n".join([clock, *(item["content"] for item in system)])}]
         messages = []
         used = len(encoded(system + [latest]).encode())
         prior = db.execute("""
@@ -249,6 +284,24 @@ class Dispatch:
             if used > CONTEXT_BYTES:
                 break
             messages[0:0] = exchange
+        if not inventory:
+            from .project_memory import MEMORY_GUIDANCE, recall
+            memory = recall(db, row, profile["policy"])
+            if memory:
+                guidance = {"role": "system", "content": "\n".join(
+                    [item["content"] for item in system] + [MEMORY_GUIDANCE])}
+                # Keep the actual question beside its evidence. A conservative
+                # byte budget leaves room for the template on small tokenizers;
+                # optional recall must never crowd out an otherwise valid turn.
+                budget = profile.get("context", CONTEXT_BYTES) - profile.get("output", 0)
+                while memory:
+                    data = json.dumps({"earlier_exchanges": memory, "current_question": row["prompt"]})
+                    enriched = [guidance, *messages, {"role": "user", "content": data}]
+                    content_bound = 16 + sum(16 + len(item["content"].encode()) for item in enriched)
+                    recalled = encoded(enriched)
+                    if content_bound <= budget and len(recalled.encode()) <= CONTEXT_BYTES:
+                        return recalled
+                    memory.pop()
         return encoded(system + messages + [latest])
 
     @staticmethod

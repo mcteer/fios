@@ -54,12 +54,15 @@ final class ResearchCheck: NSObject, WKNavigationDelegate {
             if (!get("send").disabled || !get("research-disclosure").textContent.includes("Turn on Web search"))
                 throw Error("Research overrode the search preference");
             get("web-search").click();
-            await until("Start", () => !get("send").disabled && get("send").textContent === "Start research");
+            await until("Start", () => !get("send").disabled && get("send-label").textContent === "Start research");
+            if (get("thinking-level").getAttribute("aria-valuetext") !== "High") throw Error("Missing research default");
             const privateDraft = "Check private example@fixture.invalid";
             start(privateDraft);
             await until("edit-topic", () => get("status").textContent.includes("remove private details"));
             if (get("prompt").value !== privateDraft || get("status").textContent.includes("example@fixture.invalid"))
                 throw Error("Private draft leaked into status or could not be edited");
+            get("thinking-level").value = "3";
+            get("thinking-level").dispatchEvent(new Event("input"));
             start("Compare public fixture sources");
             await until("stale scope", () => get("status").textContent.includes("Research settings changed") &&
                 get("research-disclosure").textContent.includes("Updated fixture upstream"));

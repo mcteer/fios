@@ -82,6 +82,41 @@ class DispatchTests(unittest.TestCase):
             with self.jobs.transaction() as db:
                 self.scheduler.assignment(db, "renew", "fios-core", self.session, grant)
 
+    def test_trusted_local_date_is_frozen_at_turn_admission(self):
+        import json
+        from datetime import datetime
+        from backend.chat_dispatch import Dispatch
+
+        self.trial()
+        self.jobs.wall = lambda: datetime(2028, 2, 29, 23, 59).timestamp()
+        job = self.submit()
+        self.jobs.wall = lambda: datetime(2028, 3, 1, 0, 1).timestamp()
+        with self.store.transaction(write=False) as db:
+            messages = json.loads(Dispatch.prompt(db, job, self.profile.document()))
+        self.assertEqual(messages[0]["role"], "system")
+        self.assertIn("Tuesday, February 29, 2028", messages[0]["content"])
+        self.assertEqual(messages[-1], {"role": "user", "content": "Explain indexing"})
+
+    def test_inventory_is_data_in_the_authorized_turn(self):
+        import json
+        from backend.chat_dispatch import Dispatch
+
+        question = "Which host is reporting?"
+        observations = {"studio-a": {"state": "stale"}}
+        for index, value in enumerate((observations, "older inventory snapshot")):
+            with self.subTest(value=value):
+                thread = self.store.create("owner", f"inventory-{index}")
+                snapshot = json.dumps(value) if isinstance(value, dict) else value
+                job = self.store.submit("owner", thread, self.jobs.context(), f"check-{index}", None,
+                                        "general-chat", question, True, profile=self.profile.revision,
+                                        tokens=128, inventory_context=snapshot)["job"]
+                with self.store.transaction(write=False) as db:
+                    messages = json.loads(Dispatch.prompt(db, job, self.profile.document()))
+                self.assertEqual(messages[-1]["role"], "user")
+                self.assertEqual(json.loads(messages[-1]["content"]), {"question": question, "host_observations": value})
+                self.assertNotIn("studio-a", messages[0]["content"])
+                self.assertNotIn("older inventory snapshot", messages[0]["content"])
+
     def test_payload_only_after_start_and_result_requires_publication(self):
         import base64
 
@@ -169,7 +204,8 @@ class DispatchTests(unittest.TestCase):
                 return True
             request = json.loads(text)["request"]
             recorded.append(request)
-            return not (len(request) > 1 and "fixture inventory" in request[0]["content"])
+            return not any(message["role"] == "user" and "fixture inventory" in message["content"]
+                           for message in request[:-1])
 
         self.scheduler.dispatch = Dispatch(self.scheduler, self.store, checker)
         self.trial()
@@ -204,5 +240,5 @@ class DispatchTests(unittest.TestCase):
         _, second_transfer = complete("Here it is.")
         with self.assertRaisesRegex(Rejected, "publication_withheld"):
             second_transfer("publish", {"frames": 1})
-        self.assertEqual([item["role"] for item in recorded[-1]], ["user", "assistant", "user"])
+        self.assertEqual([item["role"] for item in recorded[-1]], ["system", "user", "assistant", "user"])
         self.assertEqual(recorded[-1][-1]["content"], "Can you share that?")

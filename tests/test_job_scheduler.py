@@ -305,9 +305,14 @@ class SchedulerTests(unittest.TestCase):
 
     def test_unload_excludes_claim_and_requires_post_cleanup_sample(self):
         a, b = STUDIOS
-        for _ in range(7):
+        for index in range(30):
             self.observe(a, resident=RESIDENT)
             self.now += 10
+            if index < 29:
+                self.assertEqual(self.call(a, "poll")["action"], "wait")
+        self.now -= 1
+        self.assertEqual(self.call(a, "poll")["action"], "wait")
+        self.now += 1
         unload = self.call(a, "poll")
         self.assertEqual(unload["action"], "unload")
         job = self.submit()

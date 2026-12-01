@@ -13,6 +13,43 @@ from backend.enrollment import Rejected
 
 
 class NativeRuntimeTests(unittest.TestCase):
+    def test_reasoning_request_sends_bounded_effort_and_keeps_reasoning_private(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from threading import Thread
+        from agent.inference import _mlx_completion
+
+        requests = []
+
+        class Fixture(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_POST(self):
+                requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                for delta, ending in (({"reasoning_content": "private fixture", "reasoning": "private fixture"}, None),
+                                      ({"content": "checked answer"}, None), ({}, "stop")):
+                    content = json.dumps({"choices": [{"index": 0, "delta": delta, "finish_reason": ending}]})
+                    self.wfile.write(f"data: {content}\n\n".encode())
+                self.wfile.write(b"data: [DONE]\n\n")
+
+        with HTTPServer(("127.0.0.1", 0), Fixture) as server:
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                for budget in (256, 512):
+                    answer, _ = _mlx_completion(
+                        server.server_port, [{"role": "user", "content": "Fixture"}],
+                        input_limit=128, output_limit=768, timeout=2, thinking=("xhigh", budget))
+                    self.assertEqual(answer, "checked answer")
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
+        self.assertEqual([item["thinking_budget"] for item in requests], [256, 512])
+        self.assertTrue(all(item["enable_thinking"] and item["reasoning_effort"] == "xhigh" for item in requests))
+
     def test_only_child_owner_can_certify_runtime_cleanup(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)

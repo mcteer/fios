@@ -370,6 +370,10 @@ class NativeTreeAdapter:
             temporary.unlink()
         os.symlink(f"../artifacts/{artifact}", temporary)
         try:
+            # macOS checks the link's own permissions when the service user
+            # reads it. A root operator may run activation under umask 077.
+            if os.chmod in os.supports_follow_symlinks:
+                os.chmod(temporary, 0o755, follow_symlinks=False)
             os.replace(temporary, self.path)
             descriptor = os.open(self.directory, os.O_RDONLY)
             try:

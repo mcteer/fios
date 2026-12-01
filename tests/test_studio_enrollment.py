@@ -209,6 +209,31 @@ class StudioTests(unittest.TestCase):
         self.assertTrue(a.report(self.observe))
         self.assertEqual(self.record()["observation"]["sampled_at"], self.now)
 
+    def test_memory_usage_heartbeat_and_legacy_controller_fallback(self):
+        self.approve("studio-a", "edge-a", self.a)
+        client = self.client("studio-a", self.a)
+
+        def measured(node):
+            return dict(self.observe(node), memory_used_bytes=640)
+
+        self.assertTrue(client.report(measured))
+        self.assertEqual(self.record()["observation"]["memory_used_bytes"], 640)
+        invalid = dict(measured("studio-a"), session=client.session, sequence=2, memory_used_bytes=1025)
+        self.assertEqual(client.request("/v1/heartbeats", invalid)[0], 400)
+        self.assertEqual(self.record()["observation"]["memory_used_bytes"], 640)
+        send = client.request
+
+        def legacy(path, body):
+            if path == "/v1/heartbeats" and "memory_used_bytes" in body:
+                return 400, b'{"reason": "invalid"}'
+            return send(path, body)
+
+        with patch.object(client, "request", side_effect=legacy) as requests:
+            self.assertTrue(client.report(measured))
+            self.assertTrue(client.report(measured))
+            self.assertEqual(requests.call_count, 3)
+        self.assertNotIn("memory_used_bytes", self.record()["observation"])
+
     def test_partial_native_snapshot_fails_closed(self):
         def partial(conn, _peer, deadline):
             conn.recv(1024)

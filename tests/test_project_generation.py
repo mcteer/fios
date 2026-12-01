@@ -47,6 +47,23 @@ class ProjectGenerationTests(unittest.TestCase):
     def submit(self):
         return self.service.handle("gm", "generate", self.data, self.policy)
 
+    def test_owned_draft_uses_the_same_workspace_order_as_text(self):
+        self.grant_for_fixture("session")
+        thread = self.chats.create("gm", "bound-thread", project=self.project)
+        private = self.chats.create("gm", "private-thread")
+        with self.assertRaisesRegex(Rejected, "unknown_project"):
+            self.service.handle("gm", "generate", {**self.data, "thread": private}, self.policy)
+        request = {**self.data, "thread": thread}
+        draft = self.service.handle("gm", "generate", request, self.policy)
+        self.assertEqual(self.service.handle("gm", "generate", request, self.policy), draft)
+        text = self.chats.submit("gm", thread, self.jobs.context(), "after-draft", None, "general-chat",
+                                 "Summarize the location.", False)
+        items = self.chats.workspace("gm", thread, self.policy)["items"]
+        self.assertEqual(items[0], {"id": draft["job"], "kind": "draft", "mode": "session"})
+        self.assertEqual(items[1]["id"], text["job"])
+        self.assertEqual(items[1]["kind"], "turn")
+        self.assertEqual(self.chats.workspace("gm", private, self.policy)["items"], [])
+
     def test_missing_qualification_refuses_enqueue_and_withdrawal_fences_existing_job(self):
         with self.assertRaisesRegex(Rejected, "mode_unqualified"):
             self.submit()

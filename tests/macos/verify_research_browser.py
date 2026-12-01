@@ -46,6 +46,7 @@ class ResearchFixture:
             return {"incarnation": INCARNATION,
                     "aliases": {"general-chat": {"available": True, "search": True}},
                     "research": {"available": True, "revision": self.revision,
+                                 "thinking": ["low", "medium", "high", "extra-high"], "default_thinking": "high",
                                  "provider": "Fixture provider",
                                  "upstream": ("Fixture upstream" if self.revision == INITIAL_REVISION
                                               else "Updated fixture upstream"),
@@ -71,6 +72,9 @@ class ResearchFixture:
         if action == "research-start":
             if data["incarnation"] != INCARNATION or data["parent"] is not None:
                 raise ValueError("The Start envelope does not match the displayed scope")
+            expected = "extra-high" if data["prompt"] == "Compare public fixture sources" else "high"
+            if data.get("thinking") != expected:
+                raise ValueError("Research start lost its displayed effort")
             if data["prompt"] == "Check private example@fixture.invalid":
                 self.refusals.append("research_edit_topic")
                 raise FixtureProblem(422, "research_edit_topic")

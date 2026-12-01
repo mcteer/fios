@@ -4,6 +4,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import stat
 
 NODES = {
@@ -15,10 +16,18 @@ OBSERVATIONS = Path(".fios/observations")
 STALE_AFTER = 30
 MAX_BYTES = 4096
 FIELDS = {"version", "node", "sampled_at", "memory_bytes", "logical_cpus", "load_1m"}
+EXTENDED_FIELDS = {"cpu_busy_pct", "disk_free_bytes", "disk_total_bytes", "swap_used_bytes",
+                   "link_rx_bytes_s", "link_tx_bytes_s", "link_errors", "active_artifact"}
+OPTIONAL_FIELDS = {"memory_used_bytes"} | EXTENDED_FIELDS
+
+
+def active_artifact(value):
+    return value if isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) else None
 
 
 def valid_sample(data, node, now):
-    if not isinstance(data, dict) or data.keys() != FIELDS or data["node"] != node:
+    if (not isinstance(data, dict) or not FIELDS <= data.keys() <= FIELDS | OPTIONAL_FIELDS
+            or data["node"] != node):
         return False
     for key, lower, upper in (
         ("version", 1, 1), ("sampled_at", 1, now),
@@ -27,6 +36,24 @@ def valid_sample(data, node, now):
         if type(data[key]) is not int or not lower <= data[key] <= upper:
             return False
     load = data["load_1m"]
+    if "memory_used_bytes" in data:
+        used = data["memory_used_bytes"]
+        if type(used) is not int or not 0 <= used <= data["memory_bytes"]:
+            return False
+    for field in data.keys() & EXTENDED_FIELDS:
+        value = data[field]
+        if field == "active_artifact":
+            if active_artifact(value) is None:
+                return False
+        elif field == "cpu_busy_pct":
+            if type(value) not in (int, float) or not 0 <= value <= 100:
+                return False
+        elif type(value) is not int or not 0 <= value <= 2**60:
+            return False
+    if ("disk_free_bytes" in data) != ("disk_total_bytes" in data):
+        return False
+    if "disk_total_bytes" in data and not data["disk_free_bytes"] <= data["disk_total_bytes"]:
+        return False
     return type(load) in (int, float) and 0 <= load <= 1e9 and math.isfinite(load)
 
 

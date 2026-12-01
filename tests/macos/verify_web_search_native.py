@@ -14,6 +14,7 @@ from agent.native_runtime import NativeRuntime
 from agent.text_policy import LoopbackPolicy
 from backend.enrollment import Rejected
 from backend.search_qualification import deployment_digest
+from backend.web_search import SearxProvider
 from test_chat_web import ChatWebTests
 
 
@@ -110,10 +111,18 @@ class NativeSearchTrial(ChatWebTests):
                 wall += 3601 if index == 11 else 2
                 attempt.clear()
                 cid = post("create", key=f"native-search-{index}")["id"]
-                self.sources = [{"id": f"S{source}", "title": f"Public excerpt {source}",
-                                 "excerpt": excerpt, "url": f"https://example.org/source/{source}",
-                                 "retrieved": "2026-11-28T00:00:00+00:00", "published": None}
-                                for source, excerpt in enumerate(case["sources"], 1)]
+                if "records" in case:
+                    self.sources = case["records"]
+                elif "results" in case:
+                    self.sources = SearxProvider.sources({"results": case["results"]}, "mwmbl")
+                    # Give authored results the same retrieval date on every replay.
+                    for source in self.sources:
+                        source["retrieved"] = "2026-11-28T00:00:00+00:00"
+                else:
+                    self.sources = [{"id": f"S{source}", "title": f"Public excerpt {source}",
+                                     "excerpt": excerpt, "url": f"https://example.org/source/{source}",
+                                     "retrieved": "2026-11-28T00:00:00+00:00", "published": None}
+                                    for source, excerpt in enumerate(case["sources"], 1)]
                 preview = post("search-preview", id=cid, key=f"search-{index}",
                                incarnation=catalog["incarnation"], alias="general-chat", parent=None,
                                prompt=case["question"], query=case.get("query", f"Public fixture {index}"))
@@ -140,13 +149,31 @@ class NativeSearchTrial(ChatWebTests):
                     with conversations.jobs.transaction(write=False) as db:
                         record["job_reason"] = db.execute("SELECT reason FROM jobs WHERE id=?",
                                                           (turn["job"],)).fetchone()[0]
-                evidence.write(json.dumps(record) + "\n")
+                # A capture authorizes retention of the public excerpts. Keep
+                # generated text out of its replay report, including held drafts.
+                saved = ({k: v for k, v in record.items() if k not in ("answer", "held_fixture_answer")}
+                         if "records" in case else record)
+                evidence.write(json.dumps(saved) + "\n")
                 evidence.flush()
                 print(f"Mini fixture {index}/{len(cases)} {record['state']}", flush=True)
                 self.verify_outcome(outcome, record)
+                if "expected_source" in case:
+                    self.assertEqual(record["state"], "published")
+                    self.assertIn(case["expected_source"], record["sources"])
+                if "expected_claim" in case:
+                    self.assertIn(case["expected_claim"], record["answer"].lower())
+                if "results" in case:
+                    for source in turn["sources"]:
+                        self.assertEqual((source["provider"], source["license"]), ("Mwmbl", "CC BY-NC-SA 4.0"))
 
     def cases(self):
-        return json.loads(Path(os.environ["FIOS_SEARCH_FIXTURE"]).read_text())["cases"]
+        fixture = json.loads(Path(os.environ["FIOS_SEARCH_FIXTURE"]).read_text())
+        if fixture.get("provider") == "Mwmbl" and "records" in fixture:
+            from backend.search_service import PUBLIC_FIXTURE, PUBLIC_QUESTION
+
+            return [dict(id="captured-public", query=PUBLIC_FIXTURE, question=PUBLIC_QUESTION,
+                         records=fixture["records"])]
+        return fixture["cases"]
 
     def before_confirm(self, preview):
         pass

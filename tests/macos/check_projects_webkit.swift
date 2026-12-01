@@ -23,9 +23,42 @@ final class ProjectAcceptance: NSObject, WKNavigationDelegate {
           const field = (id) => document.getElementById(id);
           switch (\(step)) {
             case 0:
+              if (field("sidebar-new-project").getClientRects().length === 0) {
+                document.querySelector(".shell-menu").click();
+              }
+              const folder = [...field("chat-projects").querySelectorAll("details")].find(
+                node => node.querySelector("summary").textContent === "Benchmark");
+              if (!folder) return false;
+              const summary = folder.querySelector("summary");
+              if (!folder.open) {
+                if (!getComputedStyle(summary, "::before").maskImage.includes("#folder")) throw Error("Closed folder icon");
+                // Opening a chat and its folder can briefly fill the native bridge.
+                const original = window.fetch;
+                window.fetch = (url, options) => {
+                  if (url !== "/api/v1/chat/project-chats") return original(url, options);
+                  window.fetch = original;
+                  return Promise.resolve(Response.json({reason:"busy"}, {status:503}));
+                };
+                summary.click();
+                return false;
+              }
+              if (!folder.querySelector('[aria-label="Project chats"] li button')) return false;
+              if (!getComputedStyle(summary, "::before").maskImage.includes("#opened")) throw Error("Open folder icon");
+              const address = location.href;
+              field("sidebar-project-toggle").click();
+              if (!field("sidebar-folders").hidden || location.href !== address) throw Error("Project disclosure navigated");
+              field("sidebar-project-toggle").click();
+              field("sidebar-new-project").click();
+              if (!field("project-dialog").open) throw Error("Project dialog missing");
+              const selectors = [...field("create").querySelectorAll("select")];
+              if (selectors.length !== 1 || selectors[0].id !== "new-memory") throw Error("Unexpected project selector");
+              const labels = [...selectors[0].options].map(option => option.textContent);
+              if (labels.join("|") !== "Project-Only Memory|Default Memory") throw Error("Memory labels");
+              field("new-memory").value = "default";
+              field("new-memory").dispatchEvent(new Event("change"));
               field("new-title").focus();
               if (document.activeElement !== field("new-title")) return false;
-              field("new-title").value = "WebKit campaign";
+              field("new-title").value = "Travel planning";
               field("create").requestSubmit();
               return true;
             case 1:

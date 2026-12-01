@@ -1,6 +1,7 @@
 """Offline catalog signing and host-owned rollback deadlines."""
 
 from contextlib import closing
+import errno
 import os
 from pathlib import Path
 import socket
@@ -12,7 +13,7 @@ from unittest.mock import Mock, patch
 from backend.enrollment import Rejected
 from backend.job_ledger import JobLedger
 from backend.operations import Operations
-from backend.release_activator import Activator, LocalReleases, ManagementImageAdapter, Release, digest_tree
+from backend.release_activator import Activator, LocalReleases, ManagementImageAdapter, NativeTreeAdapter, Release, digest_tree
 
 
 class ReleaseTests(unittest.TestCase):
@@ -217,6 +218,21 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.activator().recover()[0]["phase"], "reverted")
         self.assertEqual(self.activator().recover(), [])
 
+    @unittest.skipUnless(os.chmod in os.supports_follow_symlinks, "symlinks have independent modes")
+    def test_native_role_pointer_is_readable_under_private_umask(self):
+        from types import SimpleNamespace
+
+        (self.root / "active").mkdir(mode=0o700)
+        catalog = SimpleNamespace(directory=self.root, host="studio-a")
+        adapter = NativeTreeAdapter(catalog, "native-worker", Mock(), Mock())
+        previous_umask = os.umask(0o077)
+        try:
+            adapter.switch(self.new.artifact, 5)
+        finally:
+            os.umask(previous_umask)
+        self.assertEqual(adapter.current(), self.new.artifact)
+        self.assertEqual(adapter.path.lstat().st_mode & 0o777, 0o755)
+
     def test_management_recovery_uses_the_selected_release_after_restart(self):
         from backend.orbstack_recovery import HostSupervisor
 
@@ -326,6 +342,23 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(client.apply(operation, self.new, self.old)["phase"], "verifying")
             self.now += 31
             self.assertEqual(client.reconcile(operation)["phase"], "reverted")
+
+    def test_early_peer_close_can_report_only_a_denial(self):
+        from backend.release_ipc import ReleaseClient
+
+        with patch("backend.release_ipc.socket.socket") as transport, \
+                patch("backend.release_ipc.peer_uid", return_value=0), \
+                patch("backend.release_ipc.read_until") as read:
+            connection = transport.return_value.__enter__.return_value
+            connection.sendall.side_effect = OSError(errno.ENOTCONN, "Peer closed")
+            client = ReleaseClient(self.root / "activation.sock")
+            read.return_value = (b'{"reason":"release_peer"}', b"")
+            with self.assertRaisesRegex(Rejected, "release_peer"):
+                client.load(self.new.revision)
+            read.return_value = (b'{"result":{}}', b"")
+            with self.assertRaises(OSError) as closed:
+                client.load(self.new.revision)
+            self.assertEqual(closed.exception.errno, errno.ENOTCONN)
 
     def test_native_listener_accepts_after_system_python_idle_timeout(self):
         from backend.heartbeat import Listener

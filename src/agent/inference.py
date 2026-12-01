@@ -110,9 +110,10 @@ def read_completion(stream, *, input_limit, output_limit, deadline=None, clock=t
             text = delta.get("content")
             reasoning = (delta.get("reasoning"), delta.get("reasoning_content"))
             if require_thinking:
-                # Keep hidden reasoning in its own channel and accept one transition to visible text.
+                # MLX-VLM may mirror a private delta under both compatibility names.
+                # Conflicting deltas and transitions back from visible text are invalid.
                 if (any(part is not None and not isinstance(part, str) for part in reasoning)
-                        or sum(bool(part) for part in reasoning) > 1
+                        or (all(reasoning) and reasoning[0] != reasoning[1])
                         or (answer and any(reasoning))
                         or (text and not (saw_reasoning or any(reasoning)))):
                     raise Rejected("runtime_reasoning_channel", 502)
@@ -162,7 +163,7 @@ def generate_text(port, messages, *, measure_only=False, **settings):
 
 def _mlx_completion(port, messages, *, input_limit, output_limit, timeout, on_first_text=None,
                   temperature=0, local_model=None, on_first_generated=None, measure_only=False, reject_truncated=False,
-                  enable_thinking=False):
+                  enable_thinking=False, thinking=None):
     """Call only the worker's preconfigured loopback endpoint.
 
     The caller must tokenize the pinned template and hold a current grant before
@@ -179,6 +180,9 @@ def _mlx_completion(port, messages, *, input_limit, output_limit, timeout, on_fi
                    stream_options={"include_usage": True})
     if enable_thinking:
         request["chat_template_kwargs"] = {"enable_thinking": True}
+    if thinking is not None:
+        effort, budget = thinking
+        request.update(enable_thinking=True, reasoning_effort=effort, thinking_budget=budget)
     if local_model is not None:
         # MLX-VLM requires its model field. The worker supplies only the
         # independently verified local directory from native configuration.
@@ -214,7 +218,7 @@ def _mlx_completion(port, messages, *, input_limit, output_limit, timeout, on_fi
             return read_completion(response, input_limit=input_limit, output_limit=output_limit,
                                    deadline=deadline, on_first_text=on_first_text, reject_truncated=reject_truncated,
                                    on_first_generated=on_first_generated, measure_only=measure_only,
-                                   require_thinking=enable_thinking)
+                                   require_thinking=enable_thinking or thinking is not None)
     except (OSError, HTTPException):
         raise Rejected("runtime_unavailable", 502) from None
     finally:

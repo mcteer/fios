@@ -49,18 +49,34 @@ class ResearchQualification:
                            self.chats.jobs.wall())).fetchone()
 
     def validate(self, profile, report):
+        levels = profile.get("settings", {}).get("thinking_budgets", {})
+        fields = {"configuration", "profile", "suite", "cases", "checks", "evidence", "quality"}
+        if levels:
+            fields.add("levels")
         if (not isinstance(report, dict)
-                or report.keys() != {"configuration", "profile", "suite", "cases", "checks", "evidence", "quality"}
+                or report.keys() != fields
                 or report["configuration"] != self.configuration
                 or report["profile"] != profile["revision"] or report["suite"] != "fios-research-v1"
                 or not isinstance(report["evidence"], str) or not DIGEST.fullmatch(report["evidence"])
-                or not isinstance(report["cases"], list) or len(report["cases"]) != 14
-                or any(type(value) is not bool for value in report["cases"])
-                or sum(report["cases"][:10]) < 9 or not all(report["cases"][10:])
+                or not self.passing_cases(report["cases"])
                 or not isinstance(report["checks"], dict) or report["checks"].keys() != CHECKS
                 or not all(value is True for value in report["checks"].values())
                 or not self.passing_quality(report["quality"])):
             raise Rejected("invalid_research_report")
+
+        # Every advertised effort must pass the same research rubric.
+        if levels:
+            results = report["levels"]
+            if (not isinstance(results, dict) or results.keys() != levels.keys()
+                    or any(not isinstance(item, dict) or item.keys() != {"cases", "quality"}
+                           or not self.passing_cases(item["cases"]) or not self.passing_quality(item["quality"])
+                           for item in results.values())):
+                raise Rejected("invalid_research_report")
+
+    @staticmethod
+    def passing_cases(cases):
+        return (isinstance(cases, list) and len(cases) == 14 and all(type(value) is bool for value in cases)
+                and sum(cases[:10]) >= 9 and all(cases[10:]))
 
     @staticmethod
     def passing_quality(quality):

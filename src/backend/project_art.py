@@ -30,15 +30,20 @@ def player_source(db, project, entry, policy, incarnation):
     return {"source": [entry, row["head"], receipt], "title": row["title"]}
 
 
-def preview(projects, owner, action, data, *, policy=None):
+def preview(projects, owner, action, data, *, policy=None, chat=False):
     expected = ACTIONS[action]
     optional = _PREPARE_OPTIONS | {"player"} if action == "art-prepare" else set()
     if not expected <= data.keys() <= expected | optional:
         raise Rejected("invalid")
     with projects.chats.transaction(write=False) as db:
-        project = projects.owned(db, owner, data["project"])
-        if project["kind"] != "campaign":
-            raise Rejected("unknown_project", 404)
+        if chat:
+            if action == "art-player-source" or "player" in data:
+                raise Rejected("invalid")
+            project = projects.chats.owned(db, owner, data["project"])
+        else:
+            project = projects.owned(db, owner, data["project"])
+            if project["kind"] not in ("campaign", "general"):
+                raise Rejected("unknown_project", 404)
         incarnation = projects.chats.jobs.incarnation(db)
         if action == "art-player-source":
             return player_source(db, project["id"], data["entry"], policy, incarnation)
@@ -172,11 +177,14 @@ class ArtService:
             return "stale"
         return "ready" if job["state"] == "succeeded" else "checking"
 
-    def handle(self, owner, action, data):
+    def handle(self, owner, action, data, *, chat=False, thread=None):
         from .conversations import valid_key
         from .job_ledger import encoded, identifier
 
         scheduler = self.scheduler
+        if chat and (action not in {"art-submit", "art-history", "art-status", "art-stop", "art-image"}
+                     or data.keys() & {"reference", "swap", "player"}):
+            raise Rejected("invalid")
         if action == "art-illustrate" or action.startswith("art-illustration-"):
             from .project_illustrations import handle
 
@@ -213,7 +221,7 @@ class ArtService:
             brief_fields = ACTIONS["art-prepare"] | _PREPARE_OPTIONS
             brief = preview(self.storage.projects, owner, "art-prepare",
                             {key: data[key] for key in data.keys() & (brief_fields | {"player"})},
-                            policy=scheduler.dispatch.policy_revision)
+                            policy=scheduler.dispatch.policy_revision, chat=chat)
             with scheduler.enrollment.lock, self.store.transaction() as db:
                 incarnation = scheduler.jobs.incarnation(db)
                 if data["incarnation"] != incarnation:
@@ -242,7 +250,18 @@ class ArtService:
                 if prior_settings is None or "inputs" in json.loads(prior_settings["metadata"]):
                     payload["inputs"] = {field: data[field] for field in data.keys() & brief_fields
                                          if field != "project"}
-                request, state = self.storage.reserve(db, owner, project, key, payload)
+                if thread is not None:
+                    self.store.owned(db, owner, thread)
+                    bound = db.execute("SELECT project FROM content.workspace_projects WHERE conversation=?",
+                                       (thread,)).fetchone()
+                    if (bound[0] if bound and not chat else thread) != project:
+                        raise Rejected("unknown_conversation", 404)
+                request, state = self.storage.reserve(db, owner, project, key, payload, chat=chat)
+                if thread is not None:
+                    db.execute("INSERT OR IGNORE INTO content.workspace_art VALUES (?,?)", (request, thread))
+                    if not db.execute("SELECT 1 FROM content.workspace_art WHERE request=? AND conversation=?",
+                                      (request, thread)).fetchone():
+                        raise Rejected("conflict", 409)
                 scope = "art:" + request
                 prior = db.execute("SELECT id FROM jobs WHERE owner=? AND request_key=?", (owner, scope)).fetchone()
                 if prior:
@@ -286,15 +305,19 @@ class ArtService:
             if type(before) is not int or not 0 < before < 2**63:
                 raise Rejected("invalid")
             with self.store.transaction(write=False) as db:
-                if self.storage.projects.owned(db, owner, data["project"])["kind"] != "campaign":
+                if chat:
+                    self.store.owned(db, owner, data["project"])
+                elif self.storage.projects.owned(db, owner, data["project"])["kind"] not in ("campaign", "general"):
                     raise Rejected("unknown_project", 404)
                 rows = db.execute("""
                     SELECT r.id,r.rowid AS position,r.state,r.metadata,j.intent,j.state AS job_state
                     FROM content.project_art_requests r JOIN jobs j ON j.request_key='art:' || r.id
                     WHERE r.project=? AND r.incarnation=? AND j.owner=? AND r.rowid < ?
+                      AND (? IS NULL OR EXISTS (SELECT 1 FROM content.workspace_art w
+                                               WHERE w.request=r.id AND w.conversation=?))
                       AND json_type(r.metadata,'$.composition') IS NULL
                     ORDER BY r.rowid DESC LIMIT 51
-                """, (data["project"], scheduler.jobs.incarnation(db), owner, before)).fetchall()
+                """, (data["project"], scheduler.jobs.incarnation(db), owner, before, thread, thread)).fetchall()
                 return {"items": [{"request": r["id"], "state": self.result_state(
                     db, r, {"intent": r["intent"], "state": r["job_state"]})} for r in rows[:50]],
                         "before": rows[49]["position"] if len(rows) > 50 else None}
@@ -304,6 +327,15 @@ class ArtService:
             raise Rejected("invalid")
         project, request = data["project"], data["request"]
         with scheduler.enrollment.lock, self.store.transaction() as db:
+            if chat:
+                self.store.owned(db, owner, project)
+            else:
+                self.storage.projects.owned(db, owner, project)
+            if thread is not None:
+                self.store.owned(db, owner, thread)
+                if not db.execute("SELECT 1 FROM content.workspace_art WHERE request=? AND conversation=?",
+                                  (request, thread)).fetchone():
+                    raise Rejected("unknown_request", 404)
             row = self.storage.scoped(db, owner, project, request)
             job = db.execute("SELECT * FROM jobs WHERE owner=? AND request_key=?",
                              (owner, "art:" + request)).fetchone()

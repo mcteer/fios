@@ -10,7 +10,7 @@ import stat
 import threading
 import time
 
-from .inventory import FIELDS, NODES, STALE_AFTER, valid_sample
+from .inventory import FIELDS, NODES, OPTIONAL_FIELDS, STALE_AFTER, valid_sample
 
 STUDIOS = ("studio-a", "studio-b")
 MACHINE = re.compile(r"[a-z0-9-]{1,64}")
@@ -163,9 +163,9 @@ class Ledger:
         with self.lock:
             self.authorize(node, pin, "heartbeat")
             now = int(self.wall())
-            if data.keys() != HEARTBEAT:
+            if not HEARTBEAT <= data.keys() <= HEARTBEAT | OPTIONAL_FIELDS:
                 raise Rejected("invalid")
-            sample = {field: data[field] for field in FIELDS}
+            sample = {field: data[field] for field in data.keys() & (FIELDS | OPTIONAL_FIELDS)}
             if not valid_sample(sample, node, now + 5) or sample["sampled_at"] < now - STALE_AFTER:
                 raise Rejected("invalid")
             session, highest, last_time = self.sessions.get(node, (None, 0, 0))

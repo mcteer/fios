@@ -19,7 +19,7 @@ from agent.inference import generate_text, read_completion
 from agent.macos_memory import footprint, headroom
 from agent.native_runtime import NativeRuntime, environment_root, manifest_digest, verify_environment
 from backend.enrollment import Rejected
-from backend.model_catalog import Profile, RESEARCH_ALIAS, RESEARCH_FLOOR
+from backend.model_catalog import Profile, RESEARCH_ALIAS, RESEARCH_FLOOR, THINKING_EFFORTS, thinking_settings
 
 CONTEXT = 8192
 OUTPUT = 2048
@@ -50,12 +50,14 @@ def free_port():
         return connection.getsockname()[1]
 
 
-def make_runtime(work, model, engine, policy, suite):
+def make_runtime(work, model, engine, policy, suite, *, flash=False):
     # Every installed file, exact tokenizer template and numerical setting
     # contributes to the profile revision used by the native worker.
     files = json.loads((model.parent / "model-files.json").read_text())
     source = json.loads((model.parent / "provenance.json").read_text())
-    if source.get("revision") != PACK or manifest_digest(files) != source["artifact"]:
+    expected = "07b5dc6c54600a359b87f1e53e7adf6351c72a2c" if flash else PACK
+    if (source.get("revision") != expected or manifest_digest(files) != source["artifact"]
+            or flash and source["artifact"] != "2b879488493abdbcdc5f80ee549e643669cfa61ad842db7df79eecf3d6be1bcc"):
         raise ValueError("Unexpected research model provenance")
     if {item.name for item in model.iterdir()} != files.keys():
         raise ValueError("Unexpected research model files")
@@ -64,15 +66,18 @@ def make_runtime(work, model, engine, policy, suite):
     path.write_text(json.dumps({file.relative_to(packages).as_posix(): digest(file)
                                 for file in packages.rglob("*") if file.is_file()}, sort_keys=True))
     binary = digest(engine)
-    environment = verify_environment(engine, path, "mlx_lm.server", binary, research=True)
+    entry = "mlx_vlm.server" if flash else "mlx_lm.server"
+    environment = verify_environment(engine, path, entry, binary, research=True)
     settings = {"temperature": 0.6, "enable_thinking": True}
+    if flash:
+        settings = json.loads((Path(__file__).resolve().parents[2] / "ops/research/flash-next-settings.json").read_text())
     profile = Profile.parse(dict(alias=RESEARCH_ALIAS, host_class="m3-ultra-studio", license="Apache-2.0",
                                  artifact=source["artifact"], engine=environment,
-                                 template=files["tokenizer_config.json"], policy=policy, evaluation=digest(suite),
+                                 template=files.get("chat_template.jinja", files["tokenizer_config.json"]), policy=policy, evaluation=digest(suite),
                                  context=CONTEXT, output=OUTPUT, settings=settings))
     config = work / "runtime.json"
     config.write_text(json.dumps(dict(revision=profile.revision, model=str(model), engine=str(engine),
-                                      executable_sha256=binary, entry="mlx_lm.server", port=free_port(),
+                                      executable_sha256=binary, entry=entry, port=free_port(),
                                       model_files=files, environment_manifest=str(path),
                                       profile=profile.document()), indent=2))
     return NativeRuntime(config, work, purpose="inference"), profile
@@ -178,20 +183,25 @@ def grade(case, raw, final, cited):
                 material_claims=material, supported_claims=supported)
 
 
-def call(runtime, messages):
+def call(runtime, messages, level=None):
     start = time.monotonic()
     first = []
     # The regular fixture runs tokenize and call the identical pinned harness
     # used to serve research.
-    runtime.check_prompt(messages, CONTEXT - OUTPUT, start + CALL_SECONDS)
+    limits = thinking_settings(runtime.profile_document, level) if level else None
+    checked = runtime.check_prompt(messages, CONTEXT - OUTPUT, start + CALL_SECONDS,
+                                   reasoning=limits[0] if limits else None)
+    if checked != messages:
+        raise Rejected("context_limit", 413)
     answer, usage = generate_text(runtime.port, messages, input_limit=CONTEXT - OUTPUT, output_limit=OUTPUT,
                                   timeout=max(1, start + CALL_SECONDS - time.monotonic()),
-                                  temperature=runtime.temperature, enable_thinking=True,
-                                  on_first_text=lambda: first.append(time.monotonic() - start))
+                                  temperature=runtime.temperature, enable_thinking=runtime.enable_thinking,
+                                  local_model=str(runtime.model) if limits else None, thinking=limits,
+                                  reject_truncated=True, on_first_text=lambda: first.append(time.monotonic() - start))
     return answer, usage, round(time.monotonic() - start, 3), first[0] if first else None
 
 
-def synthesis(runtime, question, evidence, *, maximum_calls=2):
+def synthesis(runtime, question, evidence, *, maximum_calls=2, level=None):
     """Use the serving parser and repair rule while measuring every native call."""
     attempts = []
 
@@ -199,7 +209,7 @@ def synthesis(runtime, question, evidence, *, maximum_calls=2):
         if len(attempts) >= maximum_calls:
             raise Rejected("research_budget", 429)
         payload = research.messages(question, sources, 0, 0, [], final=True, repair=repair)
-        raw, usage, elapsed, latency = call(runtime, json.loads(payload))
+        raw, usage, elapsed, latency = call(runtime, json.loads(payload), level)
         attempts.append(dict(usage=usage, elapsed=elapsed, first_text=latency, repair=repair))
         return len(attempts), raw, sources
 
@@ -207,7 +217,7 @@ def synthesis(runtime, question, evidence, *, maximum_calls=2):
     return raw, answer, cited, attempts
 
 
-def offline_workflow(runtime, case):
+def offline_workflow(runtime, case, level=None):
     """Feed only recorded search snippets and pages through real typed model proposals."""
     question = case["question"]
     corpus = {item["id"]: item for item in case["sources"]}
@@ -215,7 +225,7 @@ def offline_workflow(runtime, case):
     for _ in range(5):
         fitted = [source for source in evidence.values() if research.eligible_source(source)]
         messages = research.messages(question, fitted, 3 - len(searched), 6 - len(read), searched)
-        raw, usage, elapsed, latency = call(runtime, json.loads(messages))
+        raw, usage, elapsed, latency = call(runtime, json.loads(messages), level)
         proposal = research.next_step(research.proposal(raw, fitted, question), fitted,
                                       search_available=len(searched) < 3, already_read=bool(read))
         step, items = proposal["action"], proposal["items"]
@@ -235,7 +245,7 @@ def offline_workflow(runtime, case):
                     read.add(identifier)
         else:
             selected = [evidence[item] for item in proposal["selected"]]
-            raw, answer, cited, attempts = synthesis(runtime, question, selected, maximum_calls=6 - len(costs))
+            raw, answer, cited, attempts = synthesis(runtime, question, selected, maximum_calls=6 - len(costs), level=level)
             rubric = grade(case, raw, answer, cited)
             costs.extend(attempts)
             rubric["passed"] = bool(rubric["passed"] and len(read) >= 2 and searched)
@@ -350,7 +360,11 @@ def main():
     parser.add_argument("--workflow-only", action="store_true")
     parser.add_argument("--cancel-only", action="store_true")
     parser.add_argument("--baseline-only", action="store_true")
+    parser.add_argument("--flash-next-level", choices=THINKING_EFFORTS,
+                        help="Run an offline quality or workflow trial on the pinned Flash Next pack.")
     args = parser.parse_args()
+    if args.flash_next_level and not (args.quality_only or args.workflow_only):
+        parser.error("Flash Next effort trials require --quality-only or --workflow-only")
     if sum((args.stress_only, args.quality_only, args.workflow_only, args.cancel_only, args.baseline_only)) > 1:
         parser.error("Choose at most one separate phase")
     memory = int(sysctl("hw.memsize"))
@@ -358,7 +372,8 @@ def main():
             or headroom(memory)[0] < RESEARCH_FLOOR + 64 * 1024**3):
         raise ValueError("The isolated trial requires a Studio with fresh available capacity")
     os.umask(0o077)
-    runtime, profile = make_runtime(args.work, args.model, args.engine, args.policy_revision, args.suite)
+    runtime, profile = make_runtime(args.work, args.model, args.engine, args.policy_revision, args.suite,
+                                    flash=bool(args.flash_next_level))
     started = time.monotonic()
     measurements = Measurements(runtime, memory)
     measurements.monitor.start()
@@ -371,7 +386,7 @@ def main():
             fixtures = json.loads(args.suite.read_text())["cases"]
             for case in fixtures:
                 try:
-                    raw, report, cited, attempts = synthesis(runtime, case["question"], case["sources"])
+                    raw, report, cited, attempts = synthesis(runtime, case["question"], case["sources"], level=args.flash_next_level)
                     rubric = grade(case, raw, report, cited)
                     result = dict(case=case["name"], **rubric, attempts=attempts,
                                   elapsed=round(sum(attempt["elapsed"] for attempt in attempts), 3),
@@ -387,7 +402,7 @@ def main():
             suite = json.loads(args.suite.read_text())
             case = suite.get("workflow_case", suite["cases"][0])
             try:
-                workflow = offline_workflow(runtime, case)
+                workflow = offline_workflow(runtime, case, args.flash_next_level)
             except Rejected as error:
                 workflow = dict(case=case["name"], passed=False, reason=error.reason)
             print(json.dumps({"workflow": workflow}), flush=True)
@@ -413,7 +428,7 @@ def main():
     accepted = (runtime.quiescent() and measurements.samples > 0 and measurements.peak > 0
                 and final_swap <= measurements.baseline_swap and quality is not False
                 and all(item is None or item["passed"] for item in (budget, workflow, stopped, baseline)))
-    print(json.dumps(dict(profile=profile.revision, manifest=profile.document(),
+    print(json.dumps(dict(profile=profile.revision, manifest=profile.document(), thinking=args.flash_next_level,
                           memory_floor_bytes=measurements.floor, peak_bytes=measurements.peak,
                           initial_swap_bytes=measurements.baseline_swap, final_swap_bytes=final_swap,
                           pressure_samples=measurements.samples, elapsed=round(time.monotonic() - started, 3),

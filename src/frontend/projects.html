@@ -6,28 +6,28 @@
   <meta name="chat-csrf" content="$csrf">
   <title>Projects · fios</title>
   <link rel="stylesheet" href="/style.css">
+  <script defer src="/sidebar.js"></script>
   <script defer src="/projects.js"></script>
 </head>
 <body class="projects-page$image_page">
-<main class="chat-workspace">
-  <header class="project-top"><a href="/chat">Private chat</a><h1>Projects</h1></header>
-  <header class="image-top"><a id="image-project-link" href="/projects">Projects</a><h1>Create image</h1></header>
-  <aside aria-label="Project library">
-    <form id="create">
-      <label for="new-title">Project name</label>
-      <input id="new-title" required maxlength="320">
-      <label for="new-kind">Type</label>
-      <select id="new-kind"><option value="campaign">Campaign</option><option value="coding">Coding</option></select>
-      <button>Create Project</button>
-    </form>
+<div class="workspace-shell">
+  <aside class="workspace-sidebar">
+    <div class="workspace-brand">fios</div>
+    $workspace_links
+  </aside>
+<main class="chat-workspace project-library">
+  <header class="project-top"><h1>Projects</h1></header>
+  <header class="image-top"><a id="image-project-link" href="/projects">Projects</a><h1>Create Image</h1></header>
+  <aside class="project-index" aria-label="Project library">
+    <p id="library-empty" hidden>No projects yet. Use + beside Projects to create one.</p>
     <ul id="projects"></ul>
     <button id="more-projects" type="button" hidden>More Projects</button>
   </aside>
   <section aria-labelledby="title">
     <div class="project-heading">
-      <h2 id="title">Choose a Project</h2>
+      <h2 id="title" hidden></h2>
       <div class="project-art-links">
-        <button id="open-art-studio" type="button" hidden>Create image</button>
+        <button id="open-art-studio" type="button" hidden>Create Image</button>
         <button id="open-art-tools" type="button" hidden>Artwork tools</button>
       </div>
     </div>
@@ -133,7 +133,7 @@
         </form>
       </details>
       <details id="campaign-art" hidden>
-        <summary id="art-heading">Create image</summary>
+        <summary id="art-heading">Create Image</summary>
         <div class="art-workbench">
           <div class="art-tools">
             <form id="art-form">
@@ -298,12 +298,13 @@
         <button id="withdraw-handout" type="button" hidden>Withdraw edition</button>
         <p id="handout-status" role="status"></p>
       </section>
-      <button id="history" type="button" hidden>Revision history</button>
+      <button id="revision-history" type="button" hidden>Revision history</button>
       <ol id="revisions"></ol>
       <button id="more-revisions" type="button" hidden>More revisions</button>
     </div>
   </section>
 </main>
+</div>
 <section id="player-view" hidden aria-labelledby="player-title">
   <h1 id="player-title">Player handout</h1>
   <img id="player-illustration" hidden alt="Approved illustrated handout" width="768">

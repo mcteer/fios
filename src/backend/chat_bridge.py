@@ -7,7 +7,7 @@ from pathlib import Path
 REQUEST_LIMIT = 112 * 1024
 RESPONSE_LIMIT = 5 * 1024 * 1024
 REFERENCE_LIMIT = 12 * 1024 * 1024
-ART_MEDIA_ACTIONS = frozenset({"project-art-image", "project-art-player-image",
+ART_MEDIA_ACTIONS = frozenset({"project-art-image", "project-chat-art-image", "project-art-player-image",
                                "project-art-illustration-preview", "project-art-illustration-download"})
 
 

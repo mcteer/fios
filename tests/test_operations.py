@@ -34,6 +34,55 @@ class OperationsTests(unittest.TestCase):
             self.submit(self.request | {"role": "admin"})
         self.assertEqual(self.operations.snapshot("admin")["hosts"]["studio-a"]["generation"], 0)
 
+    def test_core_history_uses_the_live_measurement_source(self):
+        import json
+
+        from backend.enrollment import Ledger
+        from backend.host_agent import publish
+        from backend.scheduler import Scheduler, installed_core_observations
+
+        enroll = self.root / "enrollment"
+        Ledger.initialize(enroll)
+        now = int(self.jobs.wall())
+        scheduler = Scheduler(self.jobs, Ledger(enroll, clock=lambda: now, wall=lambda: now))
+        scheduler.operations_directory = self.root / "supervisor"
+        source = self.root / "inventory"
+        artifact = "a" * 64
+        release = self.root / artifact
+        release.mkdir()
+        (release / "operations-observations.json").write_text(json.dumps({"core_observations": str(source)}))
+        scheduler.core_observations_directory = installed_core_observations(release, artifact)
+        sample = dict(version=1, node="fios-core", sampled_at=now,
+                      memory_bytes=24, memory_used_bytes=12, logical_cpus=10, load_1m=1.5, cpu_busy_pct=32)
+        publish(source, sample)
+        publish(scheduler.operations_directory, {key: value for key, value in sample.items()
+                                                  if key not in {"cpu_busy_pct", "memory_used_bytes"}})
+        scheduler.reconcile_operations()
+        core, = [row for row in self.operations.host_history("admin", "1h")["samples"] if row["host"] == "fios-core"]
+        self.assertEqual((core["cpu"], core["ram"]), (32, 50))
+
+    def test_admin_history_is_bounded_and_preserves_missing_metrics(self):
+        now = 100_000
+        self.jobs.wall = lambda: now
+        self.operations.sample_hosts(now - 86430, {"studio-b": {"cpu_busy_pct": 80}})
+        self.operations.sample_hosts(now - 90, {"fios-core": {"cpu_busy_pct": 20, "memory_bytes": 24,
+                                                             "memory_used_bytes": 12}})
+        self.operations.sample_hosts(now - 90, {"fios-core": {"cpu_busy_pct": 90}})
+        self.operations.sample_hosts(now - 30, {"studio-a": {"load_1m": 5}})
+        result = self.submit()
+        for method, args in ((self.operations.host_history, ("1h",)), (self.operations.maintenance, ()),
+                             (self.operations.usage_report, ("1h", "user"))):
+            with self.subTest(method=method.__name__), self.assertRaisesRegex(Rejected, "forbidden"):
+                method("user", *args)
+        history = self.operations.host_history("admin", "24h")
+        hosts = {sample["host"]: sample for sample in history["samples"]}
+        self.assertEqual(set(hosts), {"cluster", "fios-core", "studio-a"})
+        self.assertEqual((hosts["fios-core"]["cpu"], hosts["fios-core"]["ram"]), (20, 50))
+        self.assertEqual((hosts["studio-a"]["cpu"], hosts["studio-a"]["load"]), (None, 5))
+        self.assertEqual(history["events"][0]["action"], "drain")
+        item, = self.operations.maintenance("admin")["history"]
+        self.assertEqual((item["id"], item["events"][0]["state"]), (result["id"], "succeeded"))
+
     def test_parallel_retry_returns_one_operation_and_one_audit_transition(self):
         with ThreadPoolExecutor(max_workers=2) as pool:
             first, second = list(pool.map(lambda _: self.submit(), range(2)))
@@ -147,7 +196,12 @@ class OperationsTests(unittest.TestCase):
             wrong = ChatBridge(native.address[1], other_key, route="/v1/operations")
             with self.assertRaisesRegex(BridgeError, "identity"):
                 wrong.call("submit", self.request)
+            with self.assertRaisesRegex(BridgeError, "identity"):
+                wrong.call("status", {"report": "maintenance"})
             bridge = ChatBridge(native.address[1], key, route="/v1/operations")
+            self.assertEqual(bridge.call("status", {"report": "maintenance"}), {"history": [], "staged": []})
+            with self.assertRaisesRegex(BridgeError, "invalid"):
+                bridge.call("status", {"report": "maintenance", "verb": "drain"})
             with create_server(self.root, 0, operations=bridge) as server:
                 worker = Thread(target=server.serve_forever)
                 worker.start()

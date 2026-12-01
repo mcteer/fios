@@ -1,0 +1,10 @@
+{
+  "temperature": 0,
+  "enable_thinking": true,
+  "thinking_budgets": {
+    "low": 64,
+    "medium": 128,
+    "high": 256,
+    "extra-high": 512
+  }
+}

@@ -33,6 +33,48 @@ class ArtStorageTests(unittest.TestCase):
         self.art = ArtStorage(self.projects, ART_LIMIT + 1024)
         self.metadata = dict(size=[1, 1], audience="gm", brief="original fixture")
 
+    def test_v7_scope_migration_preserves_checked_campaign_bytes_and_identity(self):
+        import sqlite3
+        from backend.art_storage import SCHEMA
+
+        raw = png()
+        request = "f" * 32
+        with sqlite3.connect(self.chats.path) as db:
+            # Reconstruct the v7 parent and child schema with an existing edition.
+            for name in ("workspace_art", "project_art_approvals", "project_illustrations",
+                         "project_art_editions", "project_art_requests", "art_scopes"):
+                db.execute(f"DROP TABLE {name}")
+            db.executescript(SCHEMA.replace("content.", ""))
+            db.execute("INSERT INTO project_art_requests VALUES (?,?,?,?,?,?,?,?)",
+                       (request, self.project, self.chats.jobs.context(), "seed", b"fingerprint",
+                        '{"size":[1,1]}', "ready", len(raw)))
+            db.execute("INSERT INTO project_art_editions VALUES (?,?,?,?)",
+                       (request, raw, sha256(raw).hexdigest(), "1"))
+            db.execute("PRAGMA user_version=7")
+
+        reopened = ConversationStore(self.chats.jobs, b"x" * 32)
+        with reopened.transaction(write=False) as db:
+            self.assertEqual(db.execute("PRAGMA content.user_version").fetchone()[0], 8)
+            self.assertIsNone(db.execute("PRAGMA content.foreign_key_check").fetchone())
+            row = self.art.scoped(db, "gm", self.project, request)
+            self.assertEqual(row["intention"], "seed")
+            saved = db.execute("SELECT png FROM content.project_art_editions WHERE id=?", (request,)).fetchone()
+            self.assertEqual(saved["png"], raw)
+
+    def test_chat_scope_is_private_and_charged_with_campaign_media(self):
+        thread = self.chats.create("gm", "private")
+        with self.chats.transaction() as db:
+            request, _ = self.art.reserve(db, "gm", thread, "chat-art", self.metadata, chat=True)
+            with self.assertRaisesRegex(Rejected, "unknown_conversation"):
+                self.art.scoped(db, "other", thread, request)
+            with self.assertRaisesRegex(Rejected, "quota"):
+                self.art.reserve(db, "gm", self.project, "campaign-art", self.metadata)
+        self.chats.delete("gm", thread)
+        with self.chats.transaction() as db:
+            self.assertIsNone(db.execute("SELECT id FROM content.project_art_requests WHERE id=?",
+                                        (request,)).fetchone())
+            self.art.reserve(db, "gm", self.project, "campaign-art", self.metadata)
+
     def test_low_disk_refuses_new_work_and_late_pixels_but_allows_retry_and_cleanup(self):
         from types import SimpleNamespace
         from unittest.mock import patch

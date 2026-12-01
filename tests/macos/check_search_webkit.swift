@@ -21,13 +21,15 @@ final class SearchCheck: NSObject, WKNavigationDelegate {
         }
         await until("catalog", () => !get("search-option").hidden && !get("send").disabled);
         if (!sessionStorage.getItem("search-reloaded")) {
-            if (!get("web-search").checked || get("send").textContent !== "Review web search")
+            get("prompt").value = "Look up the latest fixture release";
+            get("prompt").dispatchEvent(new Event("input"));
+            if (get("web-search").getAttribute("role") !== "switch" || !get("web-search").checked || get("send-label").textContent !== "Review web search")
                 throw Error("Search did not default on");
             get("web-search").click();
             sessionStorage.setItem("search-reloaded", "yes");
             return "reload";
         }
-        if (get("web-search").checked || get("send").textContent !== "Send")
+        if (get("web-search").checked || get("send-label").textContent !== "Send")
             throw Error("Opt-out did not survive reload");
         await until("history", () => Boolean(get("history").querySelector("button")));
         get("history").querySelector("button").click();
@@ -39,10 +41,12 @@ final class SearchCheck: NSObject, WKNavigationDelegate {
             throw Error("Citation was not rendered safely");
         get("new").click();
         get("web-search").click();
-        get("prompt").value = "Offline canary";
+        get("prompt").value = "Search the web for Offline canary";
+        get("prompt").dispatchEvent(new Event("input"));
         get("composer").requestSubmit();
         await until("compose", () => !get("search-preview").hidden);
         if (document.activeElement !== get("search-query")) throw Error("Query focus failed");
+        get("search-query").value = "Offline canary";
         get("search-preview").requestSubmit();
         await until("preview", () => !get("search-confirm").disabled &&
                           get("search-recipient").textContent.includes("Fixture upstream"));

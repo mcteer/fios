@@ -109,6 +109,10 @@ class CodeAdmissionTests(unittest.TestCase):
     def test_legacy_schema_read_delete_and_quota_rollback(self):
         with self.chats.transaction() as db:
             db.execute("DROP TABLE content.project_code_runs")
+            # The version-five fixture predates the artwork tables and scopes.
+            for table in ("project_art_approvals", "project_illustrations", "project_art_editions",
+                          "project_art_requests", "art_scopes"):
+                db.execute(f"DROP TABLE content.{table}")
             db.execute("PRAGMA content.user_version=5")
         self.chats = ConversationStore(self.jobs, b"k" * 32)
         self.admission = CodeAdmission(ProjectStore(self.chats), lambda *_: self.config)

@@ -68,14 +68,16 @@ class SearchServiceTests(unittest.TestCase):
         self.requests = []
         self.started = threading.Event()
         self.release = threading.Event()
+        self.excerpt = "Fixture evidence."
 
         def search(query, *, before_send, cancelled):
             with before_send():
                 self.requests.append(query)
                 self.started.set()
             self.release.wait(3)
-            return [{"id": "S1", "title": "A public source", "excerpt": "Fixture evidence.",
-                     "url": "https://example.org/report", "retrieved": "2026-11-28", "published": None}]
+            return [{"id": "S1", "title": "A public source", "excerpt": self.excerpt,
+                     "url": "https://example.org/report", "retrieved": "2026-11-28", "published": None,
+                     "provider": "Mwmbl", "license": "CC BY-NC-SA 4.0"}]
 
         self.scheduler = SimpleNamespace(catalog=catalog, enrollment=SimpleNamespace(lock=threading.RLock()),
                                          dispatch=SimpleNamespace(conversations=self.chats, checker=lambda *_: True))
@@ -171,7 +173,9 @@ class SearchServiceTests(unittest.TestCase):
     def test_search_fit_checks_every_untrusted_field_and_preserves_trusted_native_prompt(self):
         from agent.search_prompt import SEARCH_INSTRUCTIONS
         from backend.job_ledger import encoded
+        from backend.search_store import SearchStore
 
+        self.excerpt = "Fixture evidence. A claimed expansion depends on…"
         preview = self.preview()
         receipt = {"id": self.chat, "receipt": preview["id"]}
         self.service.handle("owner", "search-confirm", receipt)
@@ -195,12 +199,18 @@ class SearchServiceTests(unittest.TestCase):
                              lambda _db: self.profile, self.scheduler.enrollment.lock)
         with self.chats.transaction(write=False) as db:
             snapshot = json.loads(Dispatch.snapshot(db, job))
+            _, citations = SearchStore.cited_answer(db, job, "Fixture evidence [S1].")
+        self.assertEqual((citations[0]["provider"], citations[0]["license"]), ("Mwmbl", "CC BY-NC-SA 4.0"))
+        model_source = json.loads(snapshot[-1]["content"])["sources"][0]
+        self.assertEqual(set(model_source), {"id", "title", "excerpt", "retrieved", "published"})
         self.assertEqual(snapshot[0], {"role": "system", "content": SEARCH_INSTRUCTIONS})
         self.assertEqual(snapshot[-1]["content"], encoded({
-            "question": "Do not forward PRIVATE-CANARY", "sources": checked[0]["untrusted_public_search_snippets"],
+            "question": "Do not forward PRIVATE-CANARY", "sources": [
+                {**checked[0]["untrusted_public_search_snippets"][0], "excerpt": "Fixture evidence."}],
         }))
         self.assertEqual(checked[0].keys(), {"untrusted_public_search_snippets"})
-        self.assertEqual(checked[0]["untrusted_public_search_snippets"][0]["excerpt"], "Fixture evidence.")
+        self.assertEqual(checked[0]["untrusted_public_search_snippets"][0]["excerpt"], self.excerpt)
+        self.assertEqual(citations[0]["excerpt"], self.excerpt)
 
     def test_cancelled_provider_result_cannot_enqueue(self):
         preview = self.preview()

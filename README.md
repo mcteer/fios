@@ -18,11 +18,17 @@ The process binds to IPv4 loopback inside OrbStack host networking. This bootstr
 
 In OrbStack, open the `fios` Compose project and select `fios-core-1`. Use `make dashboard-stop` to stop the sampler and remove the service. Observations remain under the Git-ignored `.fios/observations/` directory. The UI mounts only that directory, read-only. The supplied `.env.local` is excluded from Git and the Docker build. These commands do not load it.
 
+## Chat workspace
+
+With the chat overlay and native bridge enabled, the Mini opens directly into chat. **New Chat**, **Projects** and **Admin** are in the same order across the workspace. **Recents** reopens saved conversations from the chat sidebar. The composer's **+** button offers local text and source attachments, image generation, search and Deep Research. **Admin** opens reporting, capacity, usage and maintenance. The base installation opens Admin when the chat bridge is absent.
+
+A plain `/image` link opens a private chat image composer. A saved `/image#PROJECT_ID` link opens the chosen campaign's image tools. Project source checks and player handout approval use the Project library. [Spec 013 verification and recovery](specs/013-chat-workspace/quickstart.md)
+
 ## Campaign images
 
-In a qualified private deployment, open **Create image** from a campaign Project or visit `/image`. Enter a description, choose the size and aspect ratio, and select **Generate**. The Studio renders with local Z-Image-Turbo and checks the output. Approved private editions live in the campaign’s Mini database. Player access requires a separately checked and approved edition. An illustrated handout downloads as one PNG.
+In a qualified private deployment, use **Create image** in chat for private conversation art or open the campaign image tools from its Project. Enter a description, choose the size and aspect ratio, and select **Generate**. The Studio renders with local Z-Image-Turbo and checks the output. Approved private editions live in the campaign’s Mini database. Player access requires a separately checked and approved edition. An illustrated handout downloads as one PNG.
 
-Spec 012 completed native qualification on Studio A for general Z-Image-Turbo generation, illustrated PNG handouts and the two-image region edit. Installed activation uses the local operator controls. Spec 014 carries forward first-pass D&D fidelity and single-photo character likeness. The blind portrait trial recognized 5 of 12 people, so the single-photo option stays disabled. A two-image head or face replacement has its own Studio qualification. The native operating checks and operator controls are in the [Spec 012 quickstart](specs/012-campaign-art/quickstart.md).
+Spec 012 completed native qualification on Studio A for general Z-Image-Turbo generation, illustrated PNG handouts and the two-image region edit. Installed activation uses the local operator controls. Spec 015 carries forward first-pass D&D fidelity and single-photo character likeness. The blind portrait trial recognized 5 of 12 people, so the single-photo option stays disabled. A two-image head or face replacement has its own Studio qualification. The native operating checks and operator controls are in the [Spec 012 quickstart](specs/012-campaign-art/quickstart.md).
 
 ## Source layout
 
@@ -43,7 +49,7 @@ make spec-tools
 make check
 ```
 
-`make check` checks the installed integration and feature prerequisites, runs the Python tests and validates Compose. Use `make test` for the standalone application tests. To invoke Spec Kit skills in Codex, start it in the repository after activating `.venv`. See the [Spec Kit setup](.specify/README.md) for commands and feature selection.
+`make check` checks the installed integration and feature prerequisites, runs the Python tests and validates Compose. Use `make test` for the standalone application tests. Pull requests and pushes to main run `make workspace-test` for the five chat workflows, Project membership and recall across browser sessions. These tests exercise the real composer in headless Playwright WebKit and the controller and workers with deterministic model, image and search fixtures. In the test environment, install the hash-locked `tests/requirements-browser.txt` with pip and run `python -m playwright install webkit`. Linux CI also installs WebKit’s system dependencies. To invoke Spec Kit skills in Codex, start it in the repository after activating `.venv`. See the [Spec Kit setup](.specify/README.md) for commands and feature selection.
 
 For a native-only UI check, run `make sample` followed by `PYTHONPATH=src python3 -B -m backend.core` while the container is stopped. Both servers use the same loopback port. `GET /healthz` measures the UI process. `GET /api/v1/cluster` returns versioned observations and freshness.
 
@@ -99,7 +105,7 @@ After a reboot, sign into the macOS desktop as the OrbStack owner to start the l
 
 Native inference and checker workers use the Pydantic AI slim dependency set. Use a dedicated Python 3.15 environment for the worker and install the locked dependencies with `python -m pip --isolated install --only-binary=:all: --require-hashes -r src/agent/requirements-harness.txt`. Run `make check PYTHON=/path/to/worker-venv/bin/python` with that interpreter. MLX continues to run in its separately pinned native model environment. [Harness development guidance](src/agent/AGENTS.md)
 
-Type a message and select **Send**. Chat automatically uses the general or coding model when available. Ask for current information to use web search, or ask for Deep Research directly in the message. Before a standard web search, fios shows the exact query and its recipient for confirmation. Model overrides and conversation actions are in **Chat options**.
+Type a message and select **Send**. fios uses the request to choose chat, coding, image generation or research when the corresponding route is available. Before a standard web search, fios shows the exact query and its recipient for confirmation. Chat settings are in the composer's plus menu.
 
 The native enrollment service enables chat only with a private inference key, a loopback policy port, and a pinned policy revision. The UI receives its separate bridge key. Record an operator-reviewed qualification report with `model-record`, then use `model-promote` with the expected current revision. Use `model-withdraw` to fence affected work. Compare the artifacts and reports against the qualification criteria before importing them. [Qualification and rollback procedure](specs/004-private-chat-coding/quickstart.md)
 
@@ -107,7 +113,7 @@ Run `make chat-test` for portable verification. On fios-core, `make chat-accepta
 
 ## Projects
 
-Open **Projects** from the private dashboard or chat. Campaign Projects keep canon, characters, places and numbered recaps. Coding Projects keep literal source excerpts and review notes. To copy chat excerpts, select completed messages, open **Copy messages to a Project**, choose a destination and review the text before confirming. Each copy starts as a private note and keeps a private source link. The original chat and copied note have independent deletion lifetimes.
+Use **+** beside **Projects** to create a project for any purpose. Enter a name and choose a memory setting. Expand its folder to reopen a chat, start a new one, or open the Project library. **Project-Only Memory** keeps recall within that project and is selected initially. Choosing **Default Memory** lets its ordinary local chats recall relevant exchanges from your other eligible chats and vice versa. Campaign Projects keep canon, characters, places and numbered recaps. Coding Projects keep literal source excerpts and review notes. To copy chat excerpts, select completed messages, open **Copy messages to a Project**, choose a destination and review the text before confirming. Each copy starts as a private note and keeps a private source link. The original chat and copied note have independent deletion lifetimes.
 
 Open an entry's player-visible edition, review its saved text and request approval. The checker can outlast the browser request. Reopening the entry in the same browser recovers its status. Handouts support an approved player preview and plain-text download. Withdrawing an edition fences further access and dependent handouts. Saved downloads remain with their recipients.
 

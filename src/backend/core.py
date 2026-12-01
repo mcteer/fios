@@ -13,7 +13,7 @@ from string import Template
 from urllib.parse import parse_qs, urlsplit
 import time
 
-from frontend.dashboard import STATIC, STYLE, render
+from frontend.dashboard import STATIC, STYLE, render, workspace_links
 
 from .chat_bridge import ART_MEDIA_ACTIONS, BridgeError, ChatBridge, REFERENCE_LIMIT, REQUEST_LIMIT
 
@@ -45,8 +45,10 @@ class Handler(BaseHTTPRequestHandler):
         policy = "default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
         if csrf:
             policy += "script-src 'self'; connect-src 'self'; form-action 'self'"
-            if self.path in ("/projects", "/image"):
-                policy += "; img-src blob:"
+            if self.path in ("/", "/chat", "/projects", "/image"):
+                policy += "; img-src 'self' blob:"
+            else:
+                policy += "; img-src 'self'"
             self.send_header("Set-Cookie", f"fios-chat={csrf}; Path=/; SameSite=Strict; HttpOnly")
         else:
             policy += "form-action 'none'"
@@ -72,26 +74,28 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, b"Local operator access required\n")
         if self.path == "/healthz":
             return self.reply(200, b"ok\n")
-        if self.server.chat and (self.path in {"/chat", "/chat.js", "/projects", "/projects.js", "/image"} or
+        if self.server.chat and (self.path in {"/", "/chat", "/chat.js", "/sidebar.js", "/projects", "/projects.js", "/image"} or
                                  self.path.startswith("/api/v1/chat/")):
-            return self.chat_get()
+            return self.chat_get(role)
         if self.server.operations and self.path.startswith("/api/v1/operations/"):
             return self.operations_get()
-        if self.server.operations and self.path == "/operations.js":
-            return self.reply(200, (STATIC / "operations.js").read_bytes(), "application/javascript")
+        if self.path in ("/operations.js", "/admin-insights.js"):
+            return self.reply(200, (STATIC / self.path[1:]).read_bytes(), "application/javascript")
+        if self.path == "/nav-icons.svg":
+            return self.reply(200, (STATIC / "nav-icons.svg").read_bytes(), "image/svg+xml")
         if self.path == "/style.css":
             return self.reply(200, STYLE, "text/css; charset=utf-8")
-        if self.path not in {"/", "/api/v1/cluster"}:
+        if self.path not in {"/", "/cluster", "/api/v1/cluster"}:
             return self.reply(404, b"Unknown resource\n")
         now = int(time.time())
         nodes = [read_node(self.server.directory, "fios-core", now)]
         nodes.extend(studio_nodes(self.server.snapshot_port))
-        if self.path == "/":
-            csrf = (self.chat_cookie() or secrets.token_hex(32)) if self.server.operations else None
+        if self.path in ("/", "/cluster"):
+            csrf = self.chat_cookie() or secrets.token_hex(32)
             return self.reply(200, render(nodes, now, chat=self.server.chat is not None,
-                                          pair=self.pair_status(), operations=self.server.operations is not None),
+                                          pair=self.pair_status(), operations=self.server.operations is not None, csrf=csrf),
                               "text/html; charset=utf-8", csrf=csrf)
-        body = dict(version=1, observed_at=now, nodes=nodes)
+        body = dict(version=1, observed_at=now, nodes=nodes, paired=self.pair_status())
         self.reply(200, json.dumps(body, allow_nan=False).encode(), "application/json")
 
     def pair_status(self):
@@ -107,10 +111,14 @@ class Handler(BaseHTTPRequestHandler):
     def method_denied(self):
         self.reply(405, b"Read-only service\n")
 
-    def chat_result(self, action, data):
+    def chat_result(self, action, data, *, role=None):
+        # The native bridge holds the local operator credential. Authorize inventory
+        # at the browser boundary before forwarding either kind of chat request.
+        if action == "submit" and data.get("inventory") and not permitted(role, "inventory.read"):
+            return self.chat_reply(403, {"reason": "forbidden"})
         if action in ART_MEDIA_ACTIONS:
             slots = self.server.media_slots
-        elif action in {"stop", "research-stop", "project-code-stop", "project-art-stop", "delete"}:
+        elif action in {"stop", "research-stop", "project-code-stop", "project-art-stop", "project-chat-art-stop", "delete"}:
             slots = self.server.control_slots
         else:
             slots = self.server.chat_slots
@@ -139,14 +147,17 @@ class Handler(BaseHTTPRequestHandler):
                   if value.strip().startswith("fios-chat=")]
         return values[0] if len(values) == 1 and re.fullmatch(r"[0-9a-f]{64}", values[0]) else None
 
-    def chat_get(self):
-        if self.path in ("/chat", "/projects", "/image"):
+    def chat_get(self, role):
+        if self.path in ("/", "/chat", "/projects", "/image"):
             csrf = self.chat_cookie() or secrets.token_hex(32)
-            name = "chat.html" if self.path == "/chat" else "projects.html"
+            name = "chat.html" if self.path in ("/", "/chat") else "projects.html"
+            admin = permitted(role, "inventory.read")
             page = Template((STATIC / name).read_text()).substitute(
-                csrf=csrf, image_page=" direct-image-page" if self.path == "/image" else "")
+                csrf=csrf, image_page=" direct-image-page" if self.path == "/image" else "",
+                cluster_settings=(STATIC / "chat-cluster-settings.html").read_text() if admin and name == "chat.html" else "",
+                workspace_links=workspace_links("/chat" if name == "chat.html" else "/projects", admin=admin))
             return self.reply(200, page.encode(), "text/html; charset=utf-8", csrf=csrf)
-        if self.path in ("/chat.js", "/projects.js"):
+        if self.path in ("/chat.js", "/projects.js", "/sidebar.js"):
             return self.reply(200, (STATIC / self.path[1:]).read_bytes(), "application/javascript")
         try:
             target = urlsplit(self.path)
@@ -156,17 +167,23 @@ class Handler(BaseHTTPRequestHandler):
         prefix = "/api/v1/chat/"
         if target.path == prefix + "catalog" and not query:
             return self.chat_result("catalog", {})
-        if target.path == prefix + "history" and (not query or set(query) == {"before"}):
-            return self.chat_result("history", {"before": query.get("before", [None])[0]})
+        if target.path in (prefix + "history", prefix + "archived") and (not query or set(query) == {"before"}):
+            return self.chat_result(target.path.removeprefix(prefix), {"before": query.get("before", [None])[0]})
         stream = re.fullmatch(prefix + r"stream/([0-9a-f]{32})/([0-9a-f]{32})", target.path)
         if stream and set(query) <= {"after"}:
             after = query.get("after", ["0"])[0]
             if not re.fullmatch(r"[0-9]{1,2}", after) or int(after) > 64:
                 return self.chat_reply(400, {"reason": "invalid"})
             return self.chat_stream(*stream.groups(), after=int(after))
+        workspace = re.fullmatch(prefix + r"workspace/([0-9a-f]{32})", target.path)
+        if workspace and set(query) <= {"before"}:
+            return self.chat_result("workspace", {"id": workspace.group(1), "before": query.get("before", [None])[0]})
         match = re.fullmatch(prefix + r"conversation/([0-9a-f]{32})", target.path)
-        if match and not query:
-            return self.chat_result("conversation", {"id": match.group(1)})
+        if match and set(query) <= {"before"}:
+            request = {"id": match.group(1)}
+            if query:
+                request["before"] = query["before"][0]
+            return self.chat_result("conversation", request)
         return self.chat_reply(404, {"reason": "route"})
 
     def chat_stream(self, conversation, job, *, after):
@@ -249,11 +266,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def operations_get(self):
         prefix = "/api/v1/operations/"
-        suffix = self.path[len(prefix):]
+        target = urlsplit(self.path)
+        suffix = target.path[len(prefix):]
+        if suffix in ("usage-report", "host-history"):
+            fields = {"period", "group"} if suffix == "usage-report" else {"period"}
+            try:
+                query = parse_qs(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=2)
+            except ValueError:
+                return self.chat_reply(400, {"reason": "invalid"})
+            if query.keys() != fields or any(len(value) != 1 for value in query.values()):
+                return self.chat_reply(400, {"reason": "invalid"})
+            return self.operations_result("status", {"report": suffix, **{key: value[0] for key, value in query.items()}})
+        if target.query:
+            return self.chat_reply(400, {"reason": "invalid"})
         if suffix == "session":
             csrf = self.chat_cookie() or secrets.token_hex(32)
             body = json.dumps({"csrf": csrf}).encode()
             return self.reply(200, body, "application/json", csrf=csrf)
+        if suffix == "maintenance":
+            return self.operations_result("status", {"report": suffix})
         if suffix in ("status", "releases"):
             return self.operations_result(suffix, {})
         if re.fullmatch(r"[0-9a-f]{32}", suffix):
@@ -298,7 +329,7 @@ class Handler(BaseHTTPRequestHandler):
         if reference:
             return self.upload_reference(size)
         action = "submit" if operations else self.path[len(prefix):]
-        chat_actions = {"create", "delete", "stop", "submit",
+        chat_actions = {"create", "archive", "unarchive", "delete", "stop", "submit",
                         "search-preview", "search-confirm", "search-status", "search-cancel",
                         "research-start", "research-status", "research-stop"}
         if action not in chat_actions and not re.fullmatch(r"project-[a-z-]{1,40}", action):
@@ -312,7 +343,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.chat_reply(400, {"reason": "invalid"})
         if operations:
             return self.operations_result(action, data)
-        return self.chat_result(action, data)
+        return self.chat_result(action, data, role=role)
 
     def upload_reference(self, size):
         projects = self.headers.get_all("X-Art-Project", [])

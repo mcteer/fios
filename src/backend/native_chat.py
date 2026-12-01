@@ -91,8 +91,9 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
 
     def action_result(action, data):
         fields = {
+            "archived": ("before",), "archive": ("id",), "unarchive": ("id",),
             "catalog": (), "pair-status": (), "history": ("before",), "conversation": ("id",),
-            "create": ("key",), "delete": ("id",), "stop": ("job",),
+            "workspace": ("id", "before"), "create": ("key",), "delete": ("id",), "stop": ("job",),
             "stream": ("id", "job", "ticket"),
             "submit": ("id", "incarnation", "key", "parent", "alias", "prompt", "inventory"),
         }
@@ -110,14 +111,17 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
         project_action = isinstance(action, str) and action.startswith("project-")
         if project_action and projects is None:
             raise Rejected("route", 404)
+        optional = {"conversation": {"before"}, "submit": {"attachment", "source", "thinking"}, "create": {"project"}}
         if not project_action and (not isinstance(action, str) or action not in fields
-                                   or data.keys() != set(fields[action])):
+                                   or data.keys() - optional.get(action, set()) != set(fields[action])):
             raise Rejected("invalid")
         if action == "pair-status":
             return scheduler.pair_status()
         operation = action.removeprefix("project-") if project_action else None
         from .code_service import ACTIONS as CODE_ACTIONS
 
+        if operation == "chats" and data.keys() != {"project", "before"}:
+            raise Rejected("invalid")
         if operation in CODE_ACTIONS:
             if scheduler.code is None:
                 if operation == "code-capabilities" and data.keys() == {"project"}:
@@ -131,6 +135,31 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
                     return {"job": None, "items": []}
                 raise Rejected("code_unavailable", 503)
             return scheduler.code.handle(owner, operation, data)
+        if operation in {"chat-art-options", "chat-art-submit", "chat-art-history",
+                         "chat-art-status", "chat-art-stop", "chat-art-image"}:
+            art_action = operation.removeprefix("chat-")
+            if "project" not in data or data.keys() & {"reference", "swap", "player"}:
+                raise Rejected("invalid")
+            thread = identifier(data["project"])
+            with store.transaction(write=False) as db:
+                store.owned(db, owner, thread)
+                bound = db.execute("""SELECT p.id,p.kind FROM content.workspace_projects w
+                                      JOIN content.projects p ON p.id=w.project
+                                      WHERE w.conversation=? AND p.owner=?""", (thread, owner)).fetchone()
+            campaign = bound and bound["kind"] in ("campaign", "general")
+            scoped = {**data, "project": bound["id"] if campaign else thread}
+            if art_action == "art-options":
+                options = art_preview(projects, owner, art_action, scoped, chat=not campaign)
+                options["generation"] = scheduler.art_service.available() if scheduler.art_service else None
+                return options
+            if scheduler.art_service is None:
+                raise Rejected("art_unavailable", 503)
+            result = scheduler.art_service.handle(owner, art_action, scoped, chat=not campaign, thread=thread)
+            if art_action == "art-submit":
+                with store.transaction() as db:
+                    db.execute("UPDATE content.conversations SET activity=? WHERE id=? AND owner=? AND deleted=0",
+                               (int(store.jobs.wall()), thread, owner))
+            return result
         if operation in ART_ACTIONS:
             if scheduler.art_service is None:
                 raise Rejected("art_unavailable", 503)
@@ -176,13 +205,20 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
                         else:
                             reason = "waiting_capacity"
                     aliases[alias] = dict(available=available, revision=revision, reason=reason)
+                    if available and item["settings"].get("thinking_budgets"):
+                        aliases[alias]["thinking"] = list(item["settings"]["thinking_budgets"])
                     if search is not None and not rehearsal:
                         aliases[alias]["search"] = available and search.available(db, alias, trial=search_trial)
-                result = {"incarnation": scheduler.jobs.incarnation(db), "aliases": aliases}
+                result = {"incarnation": scheduler.jobs.incarnation(db), "aliases": aliases,
+                          "projects": projects is not None}
+                if rehearsal:
+                    result["rehearsal"] = True
                 if research is not None and not rehearsal and not search_trial:
                     result["research"] = research.availability(db, owner)
                 return result
         if project_action:
+            if operation == "chats":
+                return store.history(owner, policy, data["before"], project=identifier(data["project"]))
             if operation in GENERATION_ACTIONS:
                 return generation.handle(owner, operation, data, policy)
             result = projects.handle(owner, operation, data, policy)
@@ -193,10 +229,15 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
                     if scheduler.art_media is not None:
                         scheduler.art_media.discard(project=data["project"])
             return result
-        if action == "history":
-            return store.history(owner, policy, data["before"])
+        if action in {"history", "archived"}:
+            return store.history(owner, policy, data["before"], archived=action == "archived")
+        if action in {"archive", "unarchive"}:
+            store.set_archived(owner, data["id"], action == "archive")
+            return {}
+        if action == "workspace":
+            return store.workspace(owner, data["id"], policy, before=data["before"])
         if action == "conversation":
-            return store.read(owner, data["id"], policy)
+            return store.read(owner, data["id"], policy, before=data.get("before"))
         if action == "stream":
             scheduler.sweep()
             ticket = data["ticket"]
@@ -204,12 +245,14 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
                 identifier(ticket)
             return {"ticket": store.touch_attachment(owner, data["id"], data["job"], ticket)}
         if action == "create":
-            return {"id": store.create(owner, data["key"])}
+            return {"id": store.create(owner, data["key"], project=data.get("project"))}
         if action == "delete":
             if research is None:
                 store.delete(owner, data["id"])
             else:
                 research.delete(owner, data["id"])
+            if scheduler.art_media is not None:
+                scheduler.art_media.discard(project=data["id"])
             return {}
         if action == "stop":
             state = scheduler.cancel(owner, identifier(data["job"]))
@@ -219,9 +262,41 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
         context = None
         if data["inventory"] and inventory is not None:
             context = json.dumps(inventory(), allow_nan=False, separators=(",", ":"))
+        prompt = data["prompt"]
+        if "attachment" in data:
+            attachment = data["attachment"]
+            if (not isinstance(prompt, str) or not prompt.strip() or type(attachment) is not str
+                    or not attachment.strip() or "\0" in attachment or data["inventory"]):
+                raise Rejected("invalid")
+            # Keep the user instruction separate from literal attachment data.
+            prompt = "User request:\n" + prompt + "\n\nAttached text (data):\n" + attachment
+        if "source" in data:
+            if ("attachment" in data or not isinstance(prompt, str) or not prompt.strip()
+                    or type(data["source"]) is not dict or data["source"].keys() != {"entry", "revision"}
+                    or data["inventory"]):
+                raise Rejected("invalid")
+            with store.transaction() as db:
+                store.owned(db, owner, data["id"])
+                bound = db.execute("SELECT project FROM content.workspace_projects WHERE conversation=?",
+                                   (data["id"],)).fetchone()
+                if not bound:
+                    raise Rejected("unknown_project", 404)
+                projects.owned(db, owner, bound[0])
+                entry = projects.entry(db, bound[0], data["source"]["entry"])
+                revision = data["source"]["revision"]
+                if type(revision) is not int or entry["head"] != revision:
+                    raise Rejected("source_changed", 409)
+                row = db.execute("SELECT body FROM content.project_revisions WHERE id=? AND entry=?",
+                                 (revision, entry["id"])).fetchone()
+                if row is None:
+                    raise Rejected("source_changed", 409)
+                effective = prompt + "\n\nProject source (data):\n" + row["body"]
+                return store.submit(owner, data["id"], data["incarnation"], data["key"], data["parent"],
+                                    data["alias"], effective, False, browser=True,
+                                    rehearsal=rehearsal, transaction=db, thinking=data.get("thinking"))
         return store.submit(owner, data["id"], data["incarnation"], data["key"], data["parent"],
-                            data["alias"], data["prompt"], data["inventory"], inventory_context=context,
-                            browser=True, rehearsal=rehearsal)
+                            data["alias"], prompt, data["inventory"], inventory_context=context,
+                            browser=True, rehearsal=rehearsal, thinking=data.get("thinking"))
 
     def upload_reference(project, receive):
         staging = scheduler.art_references

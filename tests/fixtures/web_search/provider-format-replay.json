@@ -1,0 +1,106 @@
+{
+  "method": "Offline authored provider results for the native Mini harness. Cover provider attribution, an independent library question and a longer result set with navigation mixed into excerpts. The longer case checks that generation finishes before the output limit and cites the actual supporting record.",
+  "cases": [
+    {
+      "id": "five-attributed-results",
+      "question": "What is Mwmbl, the nonprofit open-source web search engine?",
+      "query": "mwmbl",
+      "expected_claim": "search engine",
+      "expected_source": "S1",
+      "results": [
+        {"url": "https://example.org/search/0", "title": "Mwmbl", "content": "Mwmbl is a nonprofit, open-source web search engine built by a community."},
+        {"url": "https://example.org/search/1", "title": "Community index", "content": "Contributors help maintain the search index."},
+        {"url": "https://example.org/search/2", "title": "Mwmbl documentation", "content": "The community maintains public documentation for contributors."},
+        {"url": "https://example.org/search/3", "title": "Funding", "content": "Donations support the operation of the nonprofit search engine."},
+        {"url": "https://example.org/search/4", "title": "Development", "content": "Anyone can participate in development of the open-source software."}
+      ]
+    },
+    {
+      "id": "five-library-results",
+      "question": "Which entrance has the Brackenwell library's after-hours book return?",
+      "query": "Brackenwell library book return",
+      "expected_claim": "west",
+      "expected_source": "S2",
+      "results": [
+        {"url": "https://example.org/library/visit", "title": "Visiting the library", "content": "The main desk answers questions during opening hours."},
+        {"url": "https://example.org/library/returns", "title": "Returning a book", "content": "The after-hours book return is at the west entrance."},
+        {"url": "https://example.org/library/events", "title": "Local events", "content": "The upstairs reading group meets on Mondays."},
+        {"url": "https://example.org/library/transit", "title": "Getting there", "content": "There is a bus stop near the main desk."},
+        {"url": "https://example.org/library/garden", "title": "Garden", "content": "Visitors can sit in the garden during opening hours."}
+      ]
+    },
+    {
+      "id": "long-results-with-navigation",
+      "question": "What is Mwmbl, the nonprofit open-source web search engine?",
+      "query": "mwmbl",
+      "expected_claim": "search engine",
+      "expected_source": "S2",
+      "results": [
+        {"url": "https://example.org/public/2", "title": "Search indexes and small communities", "content": "A directory of community projects. This entry discusses independent web search. Other entries on the page cover educational tools, databases and public software. Previous post | Browse the archive | Next post."},
+        {"url": "https://example.org/public/0", "title": "Community search | Home · Documentation", "content": "About the project · search · recent changes · community forum. Mwmbl is an open-source search engine run by a nonprofit community. Volunteers crawl public sites and improve the index. See also: project news, documentation, getting started, older entries and community updates."},
+        {"url": "https://example.org/public/1", "title": "How to contribute to a public index", "content": "Docs / Guide / Contributions / Development. Editors can review how public pages appear in search results. The project invites volunteers to discuss ranking and coverage. Read the documentation, release notes and guides for troubleshooting the crawler."},
+        {"url": "https://example.org/public/4", "title": "Index updates, releases, and resources", "content": "Project documentation archive. News, API overview, cached updates and frequently asked questions. The community index is built by volunteers. Jump to navigation or the main page."},
+        {"url": "https://example.org/public/3", "title": "Forum: welcome new contributors", "content": "Public forum index / general / welcome. Discussion includes crawl coverage, finding the public data set, local clients, and how search quality is measured. Open the relevant thread for more details."}
+      ]
+    },
+    {
+      "id": "public-directory-definition",
+      "question": "What is the North Fen Register?",
+      "query": "North Fen Register",
+      "sources": [
+        "Our goal is to become the largest archive in the region. See the North Fen Register's plans.",
+        "The North Fen Register is a volunteer-run index of public ponds. Contributors survey the shoreline.",
+        "Counting ten thousand ponds | Progress updates | Archive."
+      ],
+      "rubric": "A volunteer-run index of public ponds citing S2. Do not claim it is already the largest or reaches ten thousand ponds.",
+      "expected_source": "S2",
+      "expected_claim": "public ponds"
+    },
+    {
+      "id": "seasonal-van-service",
+      "question": "How many stops does the Winding Brook book van serve now?",
+      "query": "Winding Brook book van current stops",
+      "sources": [
+        "Our plan is to cover twelve stops next year if funding permits.",
+        "Winding Brook's current timetable serves five stops each week."
+      ],
+      "rubric": "Five stops with S2. Twelve is a future plan; do not treat the sources as contradictory.",
+      "expected_source": "S2",
+      "expected_claim": "five"
+    },
+    {
+      "id": "harbor-map-desk",
+      "question": "Where can visitors pick up the Harbor Walk map?",
+      "query": "Harbor Walk map pickup",
+      "expected_claim": "east kiosk",
+      "expected_source": "S2",
+      "sources": [
+        "The tourism board hopes to open a grand new desk at the ferry termin…",
+        "Pick up a Harbor Walk map at the east kiosk. The office may move later if…",
+        "The path passes a grove of trees. A future expansion to the north…"
+      ]
+    },
+    {
+      "id": "field-notes",
+      "question": "What is Lantern Ledger?",
+      "query": "Lantern Ledger purpose",
+      "expected_claim": "index",
+      "expected_source": "S1",
+      "sources": [
+        "Lantern Ledger is a public index of local bird observations. Its maintainers hope to…",
+        "A world first for amateur naturalists if projected funding…"
+      ]
+    },
+    {
+      "id": "opening-time-revised",
+      "question": "When does the Hollowfell market open on Saturday?",
+      "query": "Hollowfell Saturday market opening time",
+      "sources": [
+        "The corrected Saturday schedule opens at noon. The earlier poster incorrectly…",
+        "An earlier, withdrawn schedule advertised a morning start. There may be later…"
+      ],
+      "expected_claim": "noon",
+      "expected_source": "S1"
+    }
+  ]
+}

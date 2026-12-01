@@ -16,7 +16,7 @@ from agent.text_policy import require_approved
 from .conversations import PLACEHOLDER, valid_key
 from .enrollment import Rejected
 from .job_ledger import encoded, identifier
-from .model_catalog import RESEARCH_ALIAS
+from .model_catalog import RESEARCH_ALIAS, RESEARCH_DEFAULT_THINKING, THINKING_EFFORTS, thinking_settings
 from .research_qualification import TRIAL_OWNER, scope_digest
 from .research_store import ACTIVE, ACTIVE_SQL, LIMITS, ResearchStore
 from .search_store import SearchStore
@@ -105,6 +105,8 @@ class ResearchService:
             grant = self.approval.trial(db, profile)
             if grant and grant["state"] == "armed":
                 view["armed_scope"] = scope_digest(json.loads(grant["scope"]))
+        if profile.get("settings", {}).get("thinking_budgets"):
+            view.update(thinking=list(THINKING_EFFORTS), default_thinking=RESEARCH_DEFAULT_THINKING)
         intent = self.intent(profile, "0" * 32, 120)
         ready = self.scheduler.eligible(db, intent)
         reason = "ready" if ready else ("occupied" if self.scheduler.eligible(
@@ -118,7 +120,9 @@ class ResearchService:
                     research_run=run)
 
     def handle(self, owner, action, data):
-        if action not in FIELDS or data.keys() != FIELDS[action]:
+        fields = FIELDS.get(action)
+        if fields is None or (data.keys() != fields and
+                              (action != "research-start" or data.keys() != fields | {"thinking"})):
             raise Rejected("invalid")
         key = data["key"]
         if key is not None or action != "research-status":
@@ -153,6 +157,10 @@ class ResearchService:
                 profile, revision = self.profile(db, owner)
                 if data["revision"] != revision:
                     raise Rejected("research_scope_changed", 409)
+                level = None
+                if "thinking" in data or profile.get("settings", {}).get("thinking_budgets"):
+                    level = data.get("thinking", RESEARCH_DEFAULT_THINKING)
+                    thinking_settings(profile, level)
                 if research.edit_topic(prompt):
                     raise Rejected("research_edit_topic", 422)
                 if not self.scheduler.eligible(db, self.intent(profile, "0" * 32, 120), check_holds=False):
@@ -166,7 +174,7 @@ class ResearchService:
                         raise Rejected("research_trial_scope", 403)
                     db.execute("UPDATE main.research_trial SET state='claimed',run=? WHERE singleton=1", (row["id"],))
             cancelled = self.live[row["id"]] = threading.Event()
-            self.workers.submit(self.run, row["id"], cancelled)
+            self.workers.submit(self.run, row["id"], cancelled, level)
             return self.store.view(row, profile["policy"])
 
     def metrics(self, db):
@@ -270,7 +278,7 @@ class ResearchService:
         require_approved(lambda mode, content: self.scheduler.dispatch.checker(mode, content, profile["policy"]),
                          purpose, text)
 
-    def model(self, run, sources, tried, cancelled, *, final=False, repair=False):
+    def model(self, run, sources, tried, cancelled, level, *, final=False, repair=False):
         sources = [source for source in sources if research.eligible_source(source)]
         with self.transaction(write=False) as db:
             row, profile = self.current(db, run)
@@ -301,6 +309,8 @@ class ResearchService:
                 raise Rejected("research_budget", 429)
             deadline = min(120, max(1, int(row["expires"] - self.chats.jobs.wall())))
             intent = self.intent(profile, run, deadline)
+            if level is not None:
+                intent["thinking"] = level
             job = self.chats.jobs.enqueue(db, row["owner"], secrets.token_hex(16), encoded(intent), deadline)["id"]
             db.execute("INSERT INTO content.research_steps VALUES (?,?,?,NULL,?)",
                        (job, run, payload, profile["policy"]))
@@ -432,7 +442,7 @@ class ResearchService:
                 db.execute("UPDATE main.research_trial SET state='passed' WHERE run=? AND state='claimed'", (run,))
             self.store.settle(db, run, "published", turn=job)
 
-    def run(self, run, cancelled):
+    def run(self, run, cancelled, level):
         sources, tried, reads, robots = [], [], set(), {}
         try:
             with self.transaction(write=False) as db:
@@ -446,7 +456,7 @@ class ResearchService:
                     origins = set(scope["origins"])
                     approved_queries = {" ".join(query.casefold().split()): query for query in scope["queries"]}
             for _ in range(5):
-                _, raw, fitted = self.model(run, sources, tried, cancelled)
+                _, raw, fitted = self.model(run, sources, tried, cancelled, level)
                 proposal = research.proposal(raw, fitted, question)
                 search_available = (len(tried) < LIMITS["searches"] if approved_queries is None
                                     else bool(set(approved_queries.values()).difference(tried)))
@@ -514,7 +524,7 @@ class ResearchService:
             selected = [source for source in sources if source["state"] == "selected"
                         and (origins is None or source["kind"] == "page")]
             def generate_report(evidence, *, repair):
-                return self.model(run, evidence, tried, cancelled, final=True, repair=repair)
+                return self.model(run, evidence, tried, cancelled, level, final=True, repair=repair)
 
             job, _, answer, cited = research.synthesize(selected, generate_report)
             if answer:

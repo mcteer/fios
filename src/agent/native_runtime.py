@@ -14,7 +14,7 @@ import time
 
 from backend.enrollment import Rejected, private_path
 from backend.job_ledger import encoded
-from backend.model_catalog import Profile, RESEARCH_ALIAS
+from backend.model_catalog import Profile, RESEARCH_ALIAS, RESEARCH_DEFAULT_THINKING, thinking_settings
 from .publication_prompt import prompt_digest
 from .inference import generate_text
 
@@ -161,8 +161,11 @@ class NativeRuntime:
             artifact = self.staged_artifact = manifest_digest(config["model_files"])
             large = document is not None and document.get("alias") == "large-moe"
             research = document is not None and document.get("alias") == RESEARCH_ALIAS
-            if research and entry != "mlx_lm.server":
+            budgeted = document and document["settings"].get("thinking_budgets")
+            if research and not budgeted and entry != "mlx_lm.server":
                 raise ValueError("Research requires the qualified MLX-LM reasoning server")
+            if budgeted and entry != "mlx_vlm.server":
+                raise ValueError("Thinking budgets require the qualified MLX-VLM reasoning server")
             if large != pair_only or (probe_artifact is not None and not large):
                 raise ValueError("Large profiles require an explicitly configured paired worker")
             if large and {path.name for path in self.model.iterdir()} != config["model_files"].keys():
@@ -187,7 +190,7 @@ class NativeRuntime:
                         or document["engine"] != environment or document["template"] != template):
                     raise ValueError("Serving profile does not match the staged runtime")
                 self.temperature = document["settings"]["temperature"]
-                self.enable_thinking = research
+                self.enable_thinking = research and not budgeted
                 self.limits = document["context"] - document["output"], document["output"]
             self.verified_deployment = deployment_stamp(self.engine, self.model)
         self.clock = clock
@@ -212,7 +215,7 @@ class NativeRuntime:
                 "HF_HOME": str(self.state / "hf"), "PYTHONNOUSERSITE": "1",
                 "PYTHONDONTWRITEBYTECODE": "1"}
 
-    def check_prompt(self, messages, limit, deadline):
+    def check_prompt(self, messages, limit, deadline, *, reasoning=None):
         if self.enable_thinking:
             return self.check_research_prompt(messages, limit, deadline)
         code = (
@@ -221,9 +224,10 @@ class NativeRuntime:
             "tokenizer=AutoTokenizer.from_pretrained(sys.argv[1],local_files_only=True,"
             "trust_remote_code=False)\n"
             "messages=json.load(sys.stdin)\n"
+            "kwargs={'enable_thinking':True,'reasoning_effort':sys.argv[3]} if len(sys.argv)>3 else {}\n"
             "while True:\n"
             "    tokens=tokenizer.apply_chat_template(messages,tokenize=True,return_dict=False,"
-            "add_generation_prompt=True)\n"
+            "add_generation_prompt=True,**kwargs)\n"
             "    if not tokens: raise SystemExit(1)\n"
             "    if len(tokens)<=int(sys.argv[2]): break\n"
             "    start=int(messages[0]['role']=='system')\n"
@@ -234,7 +238,10 @@ class NativeRuntime:
         remaining = deadline - self.clock()
         if remaining <= 0:
             raise Rejected("runtime_deadline", 504)
-        helper = subprocess.run([str(self.engine), "-B", "-c", code, str(self.model), str(limit)],
+        arguments = [str(self.engine), "-B", "-c", code, str(self.model), str(limit)]
+        if reasoning:
+            arguments.append(reasoning)
+        helper = subprocess.run(arguments,
                                 input=json.dumps(messages).encode("ascii"), stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, env=self.environment(), timeout=min(5, remaining))
         if helper.returncode or len(helper.stdout) > 80 * 1024:
@@ -268,7 +275,7 @@ raise SystemExit(0 if 0 < len(tokens) <= int(sys.argv[2]) else 65)
             raise Rejected("runtime_failure", 503)
         return messages
 
-    def fit_project(self, options, limit, deadline):
+    def fit_project(self, options, limit, deadline, *, thinking=None):
         """Find the longest authorized excerpt prefix that fits this tokenizer."""
         remaining = deadline - self.clock()
         if remaining <= 0:
@@ -277,7 +284,7 @@ raise SystemExit(0 if 0 < len(tokens) <= int(sys.argv[2]) else 65)
 from pathlib import Path
 import json, sys
 
-model, limit, paired, no_thinking = sys.argv[1:]
+model, limit, paired, no_thinking, effort = sys.argv[1:]
 if paired == '1':
     from mlx_lm.utils import load_config, load_tokenizer
     path = Path(model)
@@ -291,6 +298,8 @@ messages = options['messages']
 data = json.loads(messages[-1]['content'])
 sources = data['sources']
 kwargs = {'enable_thinking': False} if no_thinking == '1' else {}
+if effort:
+    kwargs.update(enable_thinking=True, reasoning_effort=effort)
 for count in range(len(sources), options['mandatory'] - 1, -1):
     data['sources'] = sources[:count]
     messages[-1]['content'] = json.dumps(data, sort_keys=True, separators=(',', ':'), allow_nan=False)
@@ -303,8 +312,9 @@ else:
     raise SystemExit(65)
 """
         paired = hasattr(self, "rank")
+        reasoning = thinking_settings(self.profile_document, thinking)[0] if thinking is not None else ""
         result = subprocess.run([str(self.engine), "-B", "-c", program, str(self.model), str(limit),
-                                 str(int(paired)), str(int(getattr(self, "no_thinking", False)))],
+                                 str(int(paired)), str(int(getattr(self, "no_thinking", False))), reasoning],
                                 input=json.dumps(options).encode("ascii"), stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, env=self.environment(), timeout=min(8, remaining))
         if result.returncode == 65:
@@ -332,7 +342,7 @@ else:
             if self.process is not None:
                 raise Rejected("runtime_busy", 409)
             self.descriptor = self.acquire_executor()
-            if entry in ("agent.jaccl_executor", "agent.policy_rank"):
+            if entry in ("agent.jaccl_executor", "agent.policy_rank", "agent.resident_mlx"):
                 launcher = ["-m", entry, "--parent", str(os.getpid())]
             else:
                 path = Path(__file__).with_name("native_executor.py").resolve()
@@ -400,12 +410,18 @@ else:
             self.interrupted.clear()
 
     def generate(self, revision, messages, input_limit, output_limit, deadline, *,
-                 preserve_context=False, on_first_generated=None, on_first_text=None, reject_truncated=False):
+                 preserve_context=False, on_first_generated=None, on_first_text=None, reject_truncated=False,
+                 thinking=None):
         if revision != self.revision or (self.limits is not None and self.limits != (input_limit, output_limit)):
             raise Rejected("profile_changed", 409)
         if self.interrupted.is_set():
             raise Rejected("fenced", 409)
-        checked = self.check_prompt(messages, input_limit, deadline)
+        if (thinking is None and self.profile_document and self.profile_document["alias"] == RESEARCH_ALIAS
+                and self.profile_document["settings"].get("thinking_budgets")):
+            thinking = RESEARCH_DEFAULT_THINKING
+        limits = thinking_settings(self.profile_document, thinking) if thinking is not None else None
+        options = {"reasoning": limits[0]} if limits else {}
+        checked = self.check_prompt(messages, input_limit, deadline, **options)
         if preserve_context and checked != messages:
             raise Rejected("context_limit", 413)
         self.launch()
@@ -415,7 +431,7 @@ else:
             raise Rejected("runtime_deadline", 504)
         return generate_text(self.port, checked, input_limit=input_limit, output_limit=output_limit,
                              timeout=duration, temperature=self.temperature, reject_truncated=reject_truncated,
-                             enable_thinking=self.enable_thinking,
+                             enable_thinking=self.enable_thinking, thinking=limits,
                              on_first_generated=on_first_generated, on_first_text=on_first_text,
                              local_model=str(self.model) if self.entry == "mlx_vlm.server" else None)
 

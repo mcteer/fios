@@ -149,6 +149,28 @@ class ResearchWorkflowTests(unittest.TestCase):
         with self.service.transaction(write=False) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM main.search_debits").fetchone()[0], 0)
 
+    def test_research_effort_is_pinned_across_planning_and_synthesis(self):
+        levels = {"low": 64, "medium": 128, "high": 256, "extra-high": 512}
+        with self.assertRaisesRegex(Rejected, "thinking_unavailable"):
+            self.service.handle("owner", "research-start", {**self.request, "thinking": "extra-high"})
+        self.profile["settings"] = {"enable_thinking": True, "thinking_budgets": levels}
+        with self.chats.transaction(write=False) as db:
+            self.assertEqual(self.service.availability(db)["default_thinking"], "high")
+        with self.assertRaisesRegex(Rejected, "invalid"):
+            self.service.handle("owner", "research-start", {**self.request, "thinking": 999999})
+        request = {**self.request, "thinking": "extra-high"}
+        self.service.handle("owner", "research-start", request)
+        with self.assertRaisesRegex(Rejected, "conflict"):
+            self.service.handle("owner", "research-start", {**request, "thinking": "low"})
+        self.answer_step(dict(action="search", items=["public population report"], selected=[]))
+        self.answer_step(dict(action="finish", items=[], selected=["S1"]))
+        self.answer_step(dict(claims=[dict(text="A dated public source is available.",
+                                          kind="evidence", sources=["S1"])]))
+        self.await_state("published")
+        with self.service.transaction(write=False) as db:
+            intents = [json.loads(row[0]) for row in db.execute("SELECT intent FROM main.jobs")]
+        self.assertEqual([item["thinking"] for item in intents], ["extra-high"] * 3)
+
     def test_research_and_ordinary_search_share_the_same_quota(self):
         from backend.search_store import SearchStore
         self.service.handle("owner", "research-start", self.request)

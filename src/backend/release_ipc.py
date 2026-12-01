@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from dataclasses import asdict
+import errno
 import json
 import os
 from pathlib import Path
@@ -108,8 +109,10 @@ class ReleaseClient:
                 raise Rejected("release_peer", 403)
             try:
                 connection.sendall(request)
-            except BrokenPipeError as error:
-                # Peer validation can reject the client before its first write.
+            except OSError as error:
+                # Darwin can report ENOTCONN when the peer sends its denial and closes first.
+                if error.errno not in (errno.EPIPE, errno.ENOTCONN):
+                    raise
                 early_denial = error
             raw, trailing = read_until(connection, b"\n", MAX_REPLY, deadline)
         result = json_object(raw)

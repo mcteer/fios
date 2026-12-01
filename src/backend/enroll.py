@@ -252,7 +252,24 @@ def command(path, data):
         return response
 
 
+def installed_search_defaults(args, release_root, artifact):
+    """A signed controller release may provision search alongside its existing chat identity."""
+    if not args.inference_key or args.search_gateway_key or not artifact or release_root.name != artifact:
+        return
+    path = release_root / "ordinary-search.json"
+    if not path.exists():
+        return
+    data = json_object(path.read_bytes())
+    if data.keys() != {"policy_port", "policy_revision"}:
+        raise ValueError("Invalid installed search configuration")
+    args.search_input_policy_port = args.search_fitted_policy_port = data["policy_port"]
+    args.search_input_policy_revision = args.search_fitted_policy_revision = data["policy_revision"]
+    args.search_gateway_key = args.inference_key.with_name("search-gateway.key")
+    args.search_trial_key = args.inference_key.with_name("search-trial.key")
+
+
 def serve(args):
+    installed_search_defaults(args, Path(__file__).resolve().parents[2], os.environ.get("FIOS_ACTIVE_ARTIFACT"))
     directory = args.state_dir.absolute()
     ledger = Ledger(directory)
     if not args.openssl.is_absolute() or not args.openssl.is_file():
@@ -609,6 +626,8 @@ def serve(args):
                 next_sweep = time.monotonic() + 1
                 try:
                     scheduler.sweep()
+                    if scheduler.dispatch:
+                        scheduler.dispatch.conversations.purge_archives()
                     attest_readiness()
                     scheduler.reconcile_operations()
                 except sqlite3.Error:

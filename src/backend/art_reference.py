@@ -34,7 +34,7 @@ class ReferenceStaging:
 
     def _owned_campaign(self, db, owner, project):
         row = self.projects.owned(db, owner, project)
-        if row["kind"] != "campaign":
+        if row["kind"] not in ("campaign", "general"):
             raise Rejected("unknown_project", 404)
 
     def stage(self, owner, project, raw):

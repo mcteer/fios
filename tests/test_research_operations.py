@@ -45,6 +45,18 @@ class ResearchOperationsTests(unittest.TestCase):
             self.assertNotEqual(first, self.qualification(db, self.profile))
             self.assertIsNone(ResearchQualification(self.chats, "e" * 64)(db, self.profile))
 
+    def test_budgeted_profile_requires_passing_quality_at_each_effort(self):
+        levels = {"low": 64, "medium": 128, "high": 256, "extra-high": 512}
+        profile = {**self.profile, "settings": {"thinking_budgets": levels}}
+        with self.assertRaisesRegex(Rejected, "invalid_research_report"):
+            self.qualification.validate(profile, self.report)
+        result = {"cases": self.report["cases"], "quality": self.report["quality"]}
+        report = {**self.report, "levels": dict.fromkeys(levels, result)}
+        self.qualification.validate(profile, report)
+        report["levels"]["high"] = {**result, "cases": [True] * 13 + [False]}
+        with self.assertRaisesRegex(Rejected, "invalid_research_report"):
+            self.qualification.validate(profile, report)
+
     def test_reader_recovers_only_while_research_and_search_are_enabled(self):
         base = test_orbstack_recovery.OrbStackRecoveryTests()
         base.setUp()

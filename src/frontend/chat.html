@@ -4,66 +4,136 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="chat-csrf" content="$csrf">
-  <title>Private chat · fios</title>
+  <title>Chat · fios</title>
   <link rel="stylesheet" href="/style.css">
+  <script defer src="/sidebar.js"></script>
   <script defer src="/chat.js"></script>
 </head>
 <body class="chat-page">
 <main class="chat-workspace">
-  <header>
-    <a href="/">Cluster overview</a>
-    <a href="/projects">Projects</a>
-    <h1>Private chat</h1>
+  <header class="workspace-top">
+    <button id="chat-navigation" type="button" aria-controls="chat-sidebar" aria-expanded="false" aria-label="Toggle navigation">☰</button>
+    <h1 id="title">New Chat</h1>
+    <details id="chat-options">
+      <summary aria-label="Conversation options">•••</summary>
+      <div class="conversation-menu">
+        <details id="copy-project">
+          <summary>Copy messages to a Project</summary>
+          <label for="copy-destination">Destination</label>
+          <select id="copy-destination"></select>
+          <button id="copy-more" type="button" hidden>More Projects</button>
+          <button id="copy-preview" type="button">Preview selected messages</button>
+          <div id="copy-review"></div>
+        </details>
+        <button id="delete" type="button" disabled>Delete conversation</button>
+      </div>
+    </details>
   </header>
-  <aside aria-label="Conversation history">
-    <button id="new" type="button">New conversation</button>
-    <ul id="history"></ul>
-    <button id="more" type="button" hidden>More conversations</button>
+  <aside class="workspace-sidebar" id="chat-sidebar">
+    <div class="workspace-brand">fios</div>
+    $workspace_links
   </aside>
   <section aria-labelledby="title">
-    <h2 id="title">New conversation</h2>
-    <div id="thread" aria-label="Conversation" aria-live="off"></div>
+    <div id="chat-project-context" hidden>
+      <span id="chat-project-name"></span>
+      <a id="chat-project-library" href="/projects">Open library</a>
+    </div>
+    <h2 id="chat-greeting">What’s on your mind?</h2>
+    <div id="chat-transcript" role="region" aria-label="Chat transcript" tabindex="0">
+      <div class="transcript-inner">
+        <button id="older-turns" type="button" hidden>Earlier messages</button>
+        <div id="thread" aria-label="Conversation" aria-live="off"></div>
+        <div id="chat-draft-results" aria-label="Campaign drafts" hidden></div>
+        <div id="chat-art-results" aria-label="Chat images" hidden></div>
+      </div>
+    </div>
     <p id="status" role="status"></p>
+    <p id="chat-capacity" role="status" hidden></p>
     <p id="research-remaining" hidden></p>
     <section id="research-progress" aria-labelledby="research-sources-heading" hidden>
       <h3 id="research-sources-heading">Sources under review</h3>
       <ul id="research-sources"></ul>
     </section>
+    <div class="composer-area">
+    <input id="attachment" type="file" hidden>
+    <div id="chat-source-choice" hidden>
+      <label>Project source <select id="chat-source-select"></select></label>
+      <a id="chat-source-open" href="/projects" hidden>Open source and checks</a>
+      <button id="chat-source-older" type="button" hidden>More entries</button>
+      <button id="chat-source-remove" type="button">Remove source</button>
+    </div>
     <form id="composer">
       <p id="research-disclosure" hidden></p>
-      <label for="prompt">Message</label>
-      <textarea id="prompt" name="prompt" rows="4" required maxlength="16384"
-        placeholder="Ask a question or describe what you want to do"></textarea>
-      <button id="send" type="submit" disabled>Send</button>
-      <button id="stop" type="button" hidden disabled>Stop</button>
-    </form>
-    <details id="chat-options">
-      <summary>Chat options</summary>
-      <div class="chat-options-grid">
-      <label for="alias">Model</label>
-      <select id="alias" name="alias" aria-describedby="large-moe-limits">
-        <option value="auto" selected>Automatic</option>
-        <option value="general-chat">General chat</option>
-        <option value="coding">Coding</option>
-        <option value="paired-coding" disabled>Paired Studio coding</option>
-        <option value="large-moe" disabled>Large MoE · both Studios</option>
-      </select>
-      <span id="large-moe-limits" hidden>8,192 tokens total, up to 1,024 generated</span>
-      <label><input id="inventory" type="checkbox"> Include cluster status</label>
-      <label id="search-option" hidden><input id="web-search" type="checkbox" checked> Web search</label>
-      <label id="research-option" hidden><input id="deep-research" type="checkbox"
-        aria-describedby="research-disclosure"> Deep Research</label>
+      <button id="chat-draft-dismiss" type="button" hidden>Clear draft mode</button>
+      <div class="message-bar">
+        <div id="attachment-preview" hidden>
+          <span id="attachment-mini" aria-hidden="true"></span>
+          <img id="attachment-photo" alt="" hidden>
+          <div class="attachment-info">
+            <details id="attachment-details">
+              <summary id="attachment-name"></summary>
+              <pre id="attachment-text"></pre>
+            </details>
+            <span id="attachment-photo-name" hidden></span>
+            <small id="attachment-caption"></small>
+          </div>
+          <button id="attachment-remove" type="button" aria-label="Remove attachment">×</button>
+        </div>
+        <button id="chat-plus" type="button" aria-label="Chat tools" aria-controls="chat-tools" aria-expanded="false">+</button>
+        <label class="workspace-sr" for="prompt">Message</label>
+        <textarea id="prompt" name="prompt" rows="1" required maxlength="16384"
+          placeholder="Message fios"></textarea>
+        <div id="thinking-picker" class="composer-picker">
+          <button id="thinking-trigger" class="picker-trigger" type="button" aria-label="Thinking Effort, Low"
+            aria-expanded="false" aria-controls="thinking-panel">Low</button>
+          <div id="thinking-panel" class="picker-panel" hidden>
+            <label for="thinking-level" class="workspace-sr">Thinking Effort</label>
+            <output id="thinking-label" for="thinking-level" aria-live="off">Low</output>
+            <input id="thinking-level" type="range" min="0" max="3" step="1" value="0" aria-valuetext="Low">
+          </div>
+        </div>
+        <button id="send" type="submit" disabled><span id="send-label">Send</span><span class="send-arrow" aria-hidden="true">↑</span></button>
+        <button id="stop" type="button" aria-label="Stop response" title="Stop response" hidden disabled>
+          <span class="stop-square" aria-hidden="true"></span>
+        </button>
       </div>
-    <details id="copy-project">
-      <summary>Copy messages to a Project</summary>
-      <label for="copy-destination">Destination</label>
-      <select id="copy-destination"></select>
-      <button id="copy-more" type="button" hidden>More Projects</button>
-      <button id="copy-preview" type="button">Preview selected messages</button>
-      <div id="copy-review"></div>
-    </details>
-      <button id="delete" type="button" disabled>Delete conversation</button>
-    </details>
+      <div id="chat-art-settings" hidden>
+        <div class="composer-picker image-picker">
+          <span>Aspect</span>
+          <button type="button" id="chat-art-ratio" class="picker-trigger" aria-label="Aspect, 1:1"
+            aria-expanded="false" aria-controls="chat-art-ratio-panel">1:1</button>
+          <div id="chat-art-ratio-panel" class="picker-panel" hidden>
+            <output for="chat-art-ratio-level" aria-live="off">1:1</output>
+            <input id="chat-art-ratio-level" type="range" min="0" max="4" step="1" value="2"
+              aria-label="Aspect" aria-valuetext="1:1">
+          </div>
+        </div>
+        <div class="composer-picker image-picker">
+          <span>Resolution</span>
+          <button type="button" id="chat-art-resolution" class="picker-trigger" aria-label="Resolution, Medium"
+            aria-expanded="false" aria-controls="chat-art-resolution-panel">Medium</button>
+          <div id="chat-art-resolution-panel" class="picker-panel" hidden>
+            <output for="chat-art-resolution-level" aria-live="off">Low</output>
+            <input id="chat-art-resolution-level" type="range" min="0" max="2" step="1" value="1"
+              aria-label="Resolution" aria-valuetext="Medium">
+          </div>
+        </div>
+      </div>
+    </form>
+    <p id="thinking-status" role="status" hidden></p>
+    <div id="chat-tools" hidden>
+      <button class="tool-row" id="attach-text" type="button"><span aria-hidden="true">↥</span>Attach File</button>
+      <button class="tool-row" id="chat-create-image" aria-pressed="false" type="button"><span aria-hidden="true">▧</span>Create Image</button>
+      <button class="tool-row" id="chat-text-mode" type="button" hidden><span aria-hidden="true"></span>Chat</button>
+      <label class="tool-row" id="search-option"><span aria-hidden="true">⌕</span><span class="tool-label">Web Search</span> <small id="search-availability" hidden>Unavailable</small><input id="web-search" type="checkbox" disabled role="switch"></label>
+      <a class="tool-row" href="/projects"><span aria-hidden="true">▱</span>Work in a Project</a>
+      <label class="tool-row" id="research-option" hidden><span aria-hidden="true">◈</span>Deep Research<input id="deep-research" type="checkbox" role="switch"
+        aria-describedby="research-disclosure"></label>
+      <button class="tool-row" id="chat-draft-mode" type="button" hidden>Draft a session</button>
+      <a class="tool-row" id="chat-photo-tools" href="/projects" hidden>Photo and head replacement</a>
+      <button class="tool-row" id="chat-add-source" type="button" hidden>Add from Project</button>
+      ${cluster_settings}
+    </div>
     <form id="search-preview" hidden>
       <label for="search-query">Search query</label>
       <input id="search-query" type="text" required maxlength="512" autocomplete="off">
@@ -71,6 +141,7 @@
       <button id="search-confirm" type="submit">Confirm and search</button>
       <button id="search-decline" type="button">Back to message</button>
     </form>
+    </div>
   </section>
 </main>
 </body>

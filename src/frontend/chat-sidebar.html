@@ -1,0 +1,38 @@
+<div class="workspace-history">
+  <div id="sidebar-folders">
+  <ul id="chat-projects" aria-label="Projects"></ul>
+  <button id="chat-projects-more" type="button" hidden>More Projects</button>
+  <p id="sidebar-project-status" class="sidebar-label" role="status" hidden></p>
+  </div>
+  <div id="pinned-section" hidden>
+    <p class="sidebar-label">Pinned</p>
+    <ul id="pinned-chats" aria-label="Pinned chats"></ul>
+    <p id="sidebar-pinned-status" class="sidebar-label" role="status" hidden></p>
+  </div>
+  <p class="sidebar-label">Recents</p>
+  <ul id="history" aria-label="Recent chats"></ul>
+  <button id="more" type="button" hidden>More chats</button>
+  <p id="sidebar-history-status" class="sidebar-label" role="status" hidden></p>
+  <p id="sidebar-action-status" class="sidebar-label" role="status" hidden></p>
+  <details id="sidebar-archive">
+    <summary>Archived chats</summary>
+    <p class="sidebar-label">Archived chats are permanently deleted after 30 days.</p>
+    <ul id="archived-chats" aria-label="Archived chats"></ul>
+    <button id="archived-more" type="button" hidden>More chats</button>
+    <p id="archived-status" class="sidebar-label" role="status" hidden></p>
+  </details>
+</div>
+<dialog id="project-dialog" aria-labelledby="create-project-heading">
+  <form id="create">
+    <header><h2 id="create-project-heading">New Project</h2><button type="button" id="close-project-dialog" aria-label="Close">×</button></header>
+    <label for="new-title">Project name</label>
+    <input id="new-title" required maxlength="320" autocomplete="off" placeholder="Give your project a name">
+    <label for="new-memory">Memory</label>
+    <select id="new-memory" aria-describedby="new-memory-help">
+      <option value="project-only">Project-Only Memory</option><option value="default">Default Memory</option>
+    </select>
+    <p id="new-memory-help"></p>
+    <p id="new-project-error" role="alert" hidden></p>
+    <footer><button type="submit">Create Project</button></footer>
+  </form>
+</dialog>

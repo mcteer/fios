@@ -33,16 +33,12 @@ final class Rehearsal: NSObject, WKNavigationDelegate {
 
     func waitForModel() {
         let script = """
-        const model = document.getElementById("alias");
-        const option = model?.querySelector('option[value="large-moe"]');
-        if (!option || option.disabled) return false;
-        model.value = option.value;
-        model.dispatchEvent(new Event("change"));
-        return !document.getElementById("send").disabled;
+        return catalog?.rehearsal === true && chatIntent("").route === "large-moe"
+            && !document.getElementById("send").disabled;
         """
         web.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
             switch result {
-            case .failure: self.fail("Could not select the large model.")
+            case .failure: self.fail("Could not inspect the qualified rehearsal route.")
             case .success(let value):
                 guard value as? Bool == true else {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.waitForModel() }

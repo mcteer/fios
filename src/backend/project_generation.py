@@ -5,7 +5,7 @@ import secrets
 
 from .enrollment import Rejected
 from .job_ledger import encoded, identifier, integer
-from .model_catalog import ALIASES, LARGE_ALIAS, LARGE_DEADLINE
+from .model_catalog import ALIASES, LARGE_ALIAS, LARGE_DEADLINE, thinking_settings
 from .project_context import search
 from .project_handouts import visible
 from .project_modes import PRESET, MODES, decision, instructions
@@ -57,14 +57,16 @@ class ProjectGeneration:
     def handle(self, owner, action, data, policy):
         from .conversations import valid_key
 
-        if data.keys() != set(ACTIONS[action].split()):
+        fields = set(ACTIONS[action].split())
+        keys = data.keys() - {"thread", "thinking"} if action == "generate" else data.keys()
+        if keys != fields:
             raise Rejected("invalid")
         project = identifier(data["project"])
         if action == "generation-options":
             with self.chats.transaction(write=False) as db:
                 item = self.projects.owned(db, owner, project)
                 options = {}
-                if item["kind"] == "campaign" and json.loads(item["settings"])["preset"] == PRESET:
+                if item["kind"] in ("campaign", "general") and json.loads(item["settings"])["preset"] == PRESET:
                     for alias in ALIASES:
                         profile = self.scheduler.catalog.active(db, alias)
                         if profile and profile["policy"] == policy:
@@ -172,6 +174,12 @@ class ProjectGeneration:
         key = valid_key(data["key"])
         with self.scheduler.enrollment.lock, self.chats.transaction() as db:
             item = self.projects.owned(db, owner, project)
+            thread = data.get("thread")
+            if "thread" in data:
+                self.chats.owned(db, owner, thread)
+                if not db.execute("SELECT 1 FROM content.workspace_projects WHERE conversation=? AND project=?",
+                                  (thread, project)).fetchone():
+                    raise Rejected("unknown_project", 404)
             incarnation = self.chats.jobs.incarnation(db)
             if identifier(data["incarnation"]) != incarnation:
                 raise Rejected("ledger_changed", 409)
@@ -186,8 +194,12 @@ class ProjectGeneration:
             settings = json.loads(item["settings"])
             qualification = (decision(db, self.chats.jobs, mode, profile["revision"], PRESET, policy)
                              if profile and profile["policy"] == policy else None)
-            if (not qualification or settings["preset"] != PRESET or item["kind"] != "campaign"):
+            if (not qualification or settings["preset"] != PRESET or item["kind"] not in ("campaign", "general")):
                 raise Rejected("mode_unqualified", 409)
+            effort = {}
+            if "thinking" in data:
+                thinking_settings(profile, data["thinking"])
+                effort["thinking"] = data["thinking"]
             rows = db.execute("""
                 SELECT e.id,e.kind,e.session,r.id AS revision,r.title,r.body
                 FROM content.project_entries e JOIN content.project_revisions r ON r.id=e.head
@@ -242,7 +254,7 @@ class ProjectGeneration:
             deadline = LARGE_DEADLINE if alias == LARGE_ALIAS else 120
             intent = encoded(dict(profile=profile["revision"], alias=alias, tokens=profile["output"],
                                   deadline=deadline, resource_class="inference", project=project,
-                                  inventory=False, mode=mode, preset=PRESET, qualification=qualification))
+                                  inventory=False, mode=mode, preset=PRESET, qualification=qualification, **effort))
             job = self.chats.jobs.enqueue(db, owner, secrets.token_hex(16), intent, deadline)["id"]
             db.execute("INSERT INTO content.conversations(id,owner,request_key,title,activity) VALUES (?,?,?,?,?)",
                        (conversation, owner, secrets.token_hex(16), PLACEHOLDER, int(self.chats.jobs.wall())))
@@ -250,4 +262,6 @@ class ProjectGeneration:
                        (job, conversation, owner, incarnation, key, digest, prompt, reserve))
             db.execute("INSERT INTO content.project_generations VALUES (?,?,?,?,?,?,NULL)",
                        (job, conversation, project, item["version"], mode, context))
+            if thread is not None:
+                db.execute("INSERT INTO content.workspace_generations VALUES (?,?)", (job, thread))
             return {"job": job}

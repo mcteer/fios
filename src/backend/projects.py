@@ -87,7 +87,15 @@ class ProjectStore:
     def handle(self, owner, action, data, policy):
         from .conversations import valid_key
 
-        if action not in FIELDS or data.keys() != set(FIELDS[action].split()):
+        if action == "create":
+            # Normalize before fingerprinting so either spelling can replay a creation.
+            data = {"kind": "general", **data}
+        fields = set(FIELDS.get(action, "").split())
+        if action == "create" and "memory" in data:
+            fields.add("memory")
+            if data["memory"] not in ("default", "project-only"):
+                raise Rejected("invalid")
+        if action not in FIELDS or data.keys() != fields:
             raise Rejected("invalid")
         write = "key" in data
         project_id = data.get("project")
@@ -124,7 +132,7 @@ class ProjectStore:
 
     def mutate(self, db, owner, action, data, project, policy):
         if action == "create":
-            if data["kind"] not in ("campaign", "coding"):
+            if data["kind"] not in ("general", "campaign", "coding"):
                 raise Rejected("invalid")
             if db.execute("SELECT count(*) FROM content.projects WHERE owner=?",
                           (owner,)).fetchone()[0] >= 100:
@@ -132,7 +140,7 @@ class ProjectStore:
             project_id = secrets.token_hex(16)
             db.execute("INSERT INTO content.projects VALUES (?,?,?,?,?,1)",
                        (project_id, owner, data["kind"], bounded(data["title"], 320),
-                        encoded({"preset": PRESET, "preferences": ""})))
+                        encoded({"preset": PRESET, "preferences": "", "memory": data.get("memory", "project-only")})))
             return {"id": project_id}
         if action == "save":
             return self.save(db, project["id"], data)
@@ -168,6 +176,9 @@ class ProjectStore:
 
     def erase(self, db, project):
         for (conversation,) in db.execute("SELECT conversation FROM content.project_generations WHERE project=?",
+                                          (project,)).fetchall():
+            self.chats.erase(db, conversation)
+        for (conversation,) in db.execute("SELECT conversation FROM content.workspace_projects WHERE project=?",
                                           (project,)).fetchall():
             self.chats.erase(db, conversation)
         db.execute("DELETE FROM content.project_receipts WHERE scope=?", (project,))

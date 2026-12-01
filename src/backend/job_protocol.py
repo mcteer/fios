@@ -94,9 +94,27 @@ def cli(sub):
                                     type=int if field in ("tokens", "deadline", "approval", "generation") else str)
 
 
+def operations_report(scheduler, data):
+    operations = scheduler.operations
+    if operations is None:
+        raise Rejected("operations_unavailable", 503)
+    report = data["report"]
+    fields = data.keys() - {"action", "report"}
+    if report == "maintenance" and not fields:
+        return operations.maintenance("admin")
+    if report == "host-history" and fields == {"period"}:
+        return operations.host_history("admin", data["period"])
+    if report == "usage-report" and fields == {"period", "group"}:
+        return operations.usage_report("admin", data["period"], data["group"])
+    raise Rejected("invalid")
+
+
 def operator(scheduler, action, data):
     if scheduler is None:
         raise Rejected("scheduling_unavailable", 503)
+    # These are read-only views on the existing authenticated status action.
+    if action == "operations-status" and "report" in data:
+        return operations_report(scheduler, data)
     fields = OPERATOR_FIELDS[action]
     required = {"action", *fields}
     if action == "operations-submit":
@@ -190,6 +208,7 @@ def worker_operation(scheduler, operation, node, data, *, local_peer=False):
     if operation == "services":
         fields = fields - {"receipt", "release_receipt"}
     if operation == "finish":
+        fields -= {"resident"}
         fields = fields - ({"usage", "transport_evidence", "trial_measurement", "failure"} if pair_capable else {"usage", "failure"})
         if large_capable:
             fields -= {"phase_observation", "review_output"}

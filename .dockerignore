@@ -17,9 +17,14 @@ src/frontend/**
 
 !src/backend/chat_bridge.py
 !src/frontend/chat.html
+!src/frontend/chat-sidebar.html
+!src/frontend/chat-cluster-settings.html
+!src/frontend/sidebar.js
+!src/frontend/nav-icons.svg
 !src/frontend/chat.js
 !src/backend/management_agent.py
 !src/backend/local_access.py
 !src/frontend/operations.js
+!src/frontend/admin-insights.js
 !src/frontend/projects.html
 !src/frontend/projects.js

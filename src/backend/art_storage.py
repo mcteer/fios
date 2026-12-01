@@ -55,6 +55,69 @@ CREATE TABLE IF NOT EXISTS content.project_art_approvals (
 """
 
 
+WORKSPACE_ART_SCHEMA = """
+CREATE TABLE IF NOT EXISTS content.workspace_art (
+    request TEXT PRIMARY KEY REFERENCES project_art_requests(id) ON DELETE CASCADE,
+    conversation TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS content.workspace_art_conversation ON workspace_art(conversation);
+"""
+
+
+def migrate_scopes(db):
+    """Preserve legacy row order and checked editions while adding private chat scopes."""
+    if db.execute("PRAGMA content.user_version").fetchone()[0] == 8:
+        return
+    # Rebuilding only the parent preserves the existing edition table and its FK.
+    db.execute("PRAGMA foreign_keys=OFF")
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("PRAGMA content.user_version").fetchone()[0] == 8:
+            db.commit()
+            return
+        migration = """
+            CREATE TABLE content.art_scopes (
+                id TEXT PRIMARY KEY,
+                project TEXT UNIQUE REFERENCES projects(id) ON DELETE CASCADE,
+                conversation TEXT UNIQUE REFERENCES conversations(id) ON DELETE CASCADE,
+                CHECK ((project IS NULL AND conversation IS NOT NULL AND conversation=id)
+                    OR (conversation IS NULL AND project IS NOT NULL AND project=id))
+            );
+            INSERT INTO content.art_scopes(id, project) SELECT DISTINCT project, project
+                FROM content.project_art_requests;
+            CREATE TABLE content.art_requests_replacement (
+                id TEXT PRIMARY KEY,
+                project TEXT NOT NULL REFERENCES art_scopes(id) ON DELETE CASCADE,
+                incarnation TEXT NOT NULL,
+                intention TEXT NOT NULL,
+                fingerprint BLOB NOT NULL,
+                metadata TEXT NOT NULL,
+                state TEXT NOT NULL CHECK (state IN
+                    ('queued','running','checking','ready','withheld','cancelled','failed','stale')),
+                charge INTEGER NOT NULL CHECK (charge >= 0),
+                UNIQUE(project,incarnation,intention)
+            );
+            INSERT INTO content.art_requests_replacement(rowid,id,project,incarnation,intention,fingerprint,metadata,state,charge)
+                SELECT rowid,id,project,incarnation,intention,fingerprint,metadata,state,charge
+                FROM content.project_art_requests;
+            DROP TABLE content.project_art_requests;
+            ALTER TABLE content.art_requests_replacement RENAME TO project_art_requests;
+            PRAGMA content.user_version=8;
+        """
+        # executescript would commit before applying the migration.
+        for statement in migration.split(";"):
+            if statement.strip():
+                db.execute(statement)
+        if db.execute("PRAGMA content.foreign_key_check").fetchone():
+            raise ValueError("Artwork scope migration would leave orphaned records")
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.execute("PRAGMA foreign_keys=ON")
+
+
 class ArtStorage:
     """Use the caller's existing serialized content and ledger transaction."""
 
@@ -76,12 +139,20 @@ class ArtStorage:
             WHERE state IN ('queued','running','checking')
         """)
 
-    def reserve(self, db, owner, project, intention, metadata, *, media_budget=ART_LIMIT):
+    def reserve(self, db, owner, project, intention, metadata, *, media_budget=ART_LIMIT, chat=False):
         from .conversations import valid_key
 
-        campaign = self.projects.owned(db, owner, project)
-        if campaign["kind"] != "campaign":
-            raise Rejected("unknown_project", 404)
+        if chat:
+            self.projects.chats.owned(db, owner, project)
+            db.execute("INSERT OR IGNORE INTO content.art_scopes(id,conversation) VALUES (?,?)",
+                       (project, project))
+        else:
+            if self.projects.owned(db, owner, project)["kind"] not in ("campaign", "general"):
+                raise Rejected("unknown_project", 404)
+            db.execute("INSERT OR IGNORE INTO content.art_scopes(id,project) VALUES (?,?)", (project, project))
+        scope = db.execute("SELECT conversation FROM content.art_scopes WHERE id=?", (project,)).fetchone()
+        if not scope or bool(scope[0]) != chat:
+            raise Rejected("unknown_request", 404)
         key = valid_key(intention)
         current = self.jobs.incarnation(db)
         payload = encoded(metadata)
@@ -99,8 +170,11 @@ class ArtStorage:
         reserved = len(payload.encode()) + media_budget
         charged = db.execute("""
             SELECT coalesce(sum(r.charge),0) FROM content.project_art_requests r
-            JOIN content.projects p ON p.id=r.project WHERE p.owner=?
-        """, (owner,)).fetchone()[0]
+            JOIN content.art_scopes a ON a.id=r.project
+            LEFT JOIN content.projects p ON p.id=a.project
+            LEFT JOIN content.conversations c ON c.id=a.conversation
+            WHERE p.owner=? OR c.owner=?
+        """, (owner, owner)).fetchone()[0]
         if charged + reserved > self.quota:
             raise Rejected("quota", 429)
         pending = db.execute("""SELECT coalesce(sum(charge), 0) FROM content.project_art_requests
@@ -115,7 +189,12 @@ class ArtStorage:
         return request, "queued"
 
     def scoped(self, db, owner, project, request):
-        self.projects.owned(db, owner, project)
+        scope = db.execute("SELECT conversation FROM content.art_scopes WHERE id=?",
+                           (identifier(project),)).fetchone()
+        if scope and scope[0]:
+            self.projects.chats.owned(db, owner, project)
+        else:
+            self.projects.owned(db, owner, project)
         row = db.execute("""
             SELECT * FROM content.project_art_requests WHERE id=? AND project=? AND incarnation=?
         """, (identifier(request), project, self.jobs.incarnation(db))).fetchone()

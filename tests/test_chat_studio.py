@@ -23,7 +23,7 @@ from enrollment_fixtures import Signer
 from fixtures.chat_coding import TASKS, evaluate
 
 
-class StudioChatTests(unittest.TestCase):
+class EnrolledStudioFixture:
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -64,16 +64,6 @@ class StudioChatTests(unittest.TestCase):
                                 context(signer.ca, *leaf))
             self.assertTrue(reporter.report(self.observe))
             self.clients[slot], self.pins[slot] = reporter, pin
-        profile = Profile.parse(dict(alias="coding", host_class="m3-ultra-studio",
-                                     artifact="a"*64, engine="b"*64, template="c"*64,
-                                     policy="d"*64, evaluation="e"*64, license="Apache-2.0",
-                                     context=4096, output=128, settings={"temperature": 0}))
-        for slot in self.clients:
-            self.catalog.record(profile, dict(slot=slot, peak_bytes=1000, passed=True, synthetic=True))
-        self.catalog.change("coding", None, profile.revision, synthetic=True)
-        self.cid = self.store.create("owner", "studio-test")
-        self.job = self.store.submit("owner", self.cid, self.jobs.context(), "turn", None, "coding",
-                                     TASKS[0].prompt, False)["job"]
 
     def observe(self, slot):
         return dict(version=1, node=slot, sampled_at=self.now, memory_bytes=getattr(self, "memory_bytes", 10000),
@@ -94,6 +84,21 @@ class StudioChatTests(unittest.TestCase):
     def capacity(self, sequence):
         return dict(sequence=sequence, sampled_at=self.now, available_bytes=1000,
                     resident_revision=None, pressure="normal")
+
+
+class StudioChatTests(EnrolledStudioFixture, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        profile = Profile.parse(dict(alias="coding", host_class="m3-ultra-studio",
+                                     artifact="a"*64, engine="b"*64, template="c"*64,
+                                     policy="d"*64, evaluation="e"*64, license="Apache-2.0",
+                                     context=4096, output=128, settings={"temperature": 0}))
+        for slot in self.clients:
+            self.catalog.record(profile, dict(slot=slot, peak_bytes=1000, passed=True, synthetic=True))
+        self.catalog.change("coding", None, profile.revision, synthetic=True)
+        self.cid = self.store.create("owner", "studio-test")
+        self.job = self.store.submit("owner", self.cid, self.jobs.context(), "turn", None, "coding",
+                                     TASKS[0].prompt, False)["job"]
 
     def test_sandbox_project_operator_enforces_identity_evidence_and_sequence(self):
         import socket

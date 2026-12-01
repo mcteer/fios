@@ -1,15 +1,72 @@
 """Sample native macOS telemetry into a local directory."""
 
 import argparse
+import ctypes
 import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import tempfile
 import time
 
 from .inventory import NODES, OBSERVATIONS, valid_sample
+
+_previous_cpu = None
+_previous_link = None
+
+
+def cpu_busy():
+    global _previous_cpu
+    mach = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    mach.mach_host_self.restype = ctypes.c_uint
+    mach.host_statistics.argtypes = (ctypes.c_uint, ctypes.c_int, ctypes.POINTER(ctypes.c_uint),
+                                    ctypes.POINTER(ctypes.c_uint))
+    mach.mach_port_deallocate.argtypes = (ctypes.c_uint, ctypes.c_uint)
+    host = mach.mach_host_self()
+    ticks = (ctypes.c_uint * 4)()
+    count = ctypes.c_uint(len(ticks))
+    try:
+        if mach.host_statistics(host, 3, ticks, ctypes.byref(count)) or count.value != len(ticks):
+            return None
+    finally:
+        mach.mach_port_deallocate(ctypes.c_uint.in_dll(mach, "mach_task_self_").value, host)
+    previous, _previous_cpu = _previous_cpu, tuple(ticks)
+    if previous is None:
+        return None
+    elapsed = [(new - old) % 2**32 for new, old in zip(ticks, previous)]
+    total = sum(elapsed)
+    # Darwin reports user, system, idle and nice ticks.
+    return round(100 * (total - elapsed[2]) / total, 1) if total else None
+
+
+def link_stats():
+    global _previous_link
+    text = subprocess.check_output(["/usr/sbin/netstat", "-ibnI", "en5"], timeout=1, text=True)
+    lines = [line.split() for line in text.splitlines() if line.strip()]
+    fields = next((dict(zip(lines[0], row)) for row in lines[1:] if row[2:3] and row[2].startswith("<Link#")), {})
+    if not all(fields.get(key, "").isdigit() for key in ("Ibytes", "Obytes", "Ierrs", "Oerrs")):
+        return {}
+    rx, tx, failures = int(fields["Ibytes"]), int(fields["Obytes"]), int(fields["Ierrs"]) + int(fields["Oerrs"])
+    now = time.monotonic()
+    previous, _previous_link = _previous_link, (now, rx, tx)
+    result = {"link_errors": failures}
+    if previous and now > previous[0] and rx >= previous[1] and tx >= previous[2]:
+        for key, value, index in (("link_rx_bytes_s", rx, 1), ("link_tx_bytes_s", tx, 2)):
+            result[key] = int((value - previous[index]) / (now - previous[0]))
+    return result
+
+
+def memory_used_bytes(stats):
+    """Calculate occupied memory from macOS anonymous, wired and compressed pages."""
+    size = re.search(r"page size of ([0-9]+) bytes", stats)
+    fields = ("Anonymous pages", "Pages purgeable", "Pages wired down", "Pages occupied by compressor")
+    pages = dict(re.findall(r"^([^:\n]+):[ \t]*([0-9]+)\.$", stats, re.MULTILINE))
+    if not size or not all(field in pages for field in fields):
+        return None
+    anonymous, purgeable, wired, compressed = (int(pages[field]) for field in fields)
+    return (max(0, anonymous - purgeable) + wired + compressed) * int(size[1])
 
 
 def observe(node):
@@ -18,9 +75,41 @@ def observe(node):
     memory = subprocess.check_output(
         ["/usr/sbin/sysctl", "-n", "hw.memsize"], timeout=3, text=True,
     )
-    return dict(version=1, node=node, sampled_at=int(time.time()),
-                memory_bytes=int(memory), logical_cpus=os.cpu_count(),
-                load_1m=round(os.getloadavg()[0], 2))
+    total = int(memory)
+    try:
+        stats = subprocess.check_output(["/usr/bin/vm_stat"], timeout=1, text=True)
+        used = memory_used_bytes(stats)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        used = None
+    sample = dict(version=1, node=node, sampled_at=int(time.time()),
+                  memory_bytes=total, logical_cpus=os.cpu_count(), load_1m=round(os.getloadavg()[0], 2))
+    if used is not None and 0 <= used <= total:
+        sample["memory_used_bytes"] = used
+    try:
+        busy = cpu_busy()
+        if busy is not None:
+            sample["cpu_busy_pct"] = busy
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        disk = os.statvfs("/System/Volumes/Data")
+        sample.update(disk_free_bytes=disk.f_bavail * disk.f_frsize,
+                      disk_total_bytes=disk.f_blocks * disk.f_frsize)
+    except OSError:
+        pass
+    try:
+        swap = subprocess.check_output(["/usr/sbin/sysctl", "-n", "vm.swapusage"], timeout=1, text=True)
+        reading = re.search(r"\bused\s*=\s*([0-9.]+)([KMGT])", swap)
+        if reading:
+            sample["swap_used_bytes"] = round(float(reading[1]) * 1024 ** ("KMGT".index(reading[2]) + 1))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    if node != "fios-core":
+        try:
+            sample.update(link_stats())
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    return sample
 
 
 def publish(directory, sample):
@@ -78,6 +167,7 @@ def main():
         parser.add_argument(f"--{name}", type=Path)
     parser.add_argument("--test-loopback", action="store_true")
     parser.add_argument("--inference-config", type=Path)
+    parser.add_argument("--resident-text", action="store_true")
     parser.add_argument("--pair-config", type=Path)
     parser.add_argument("--research-config", type=Path)
     parser.add_argument("--sandbox-config", type=Path)

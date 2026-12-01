@@ -28,11 +28,22 @@ class ProjectRecoveryTests(unittest.TestCase):
                             key=f"session{number}", title="Recap", body=f"Session {number}",
                             kind="recap", session=number), None)
         snapshot, restored = root / "snapshot", root / "restored"
+        archived_later = chats.create("gm", "archived-later")
+        restored_later = chats.create("gm", "restored-later")
+        chats.set_archived("gm", restored_later, True)
         checkpoint(state, key, snapshot)
+        chats.set_archived("gm", restored_later, False)
+        chats.set_archived("gm", archived_later, True)
+        with chats.transaction(write=False) as db:
+            deadline = db.execute("SELECT expires_at FROM content.archived_chats WHERE conversation=?",
+                                  (archived_later,)).fetchone()[0]
         restore_stage(state, snapshot, restored)
         restored_jobs = JobLedger(restored / "jobs.sqlite")
         self.assertNotEqual(jobs.context(), restored_jobs.context())
         restored_chat = ConversationStore(restored_jobs, (restored / "inference.key").read_bytes())
+        with restored_chat.transaction(write=False) as db:
+            archive, = db.execute("SELECT conversation,expires_at FROM content.archived_chats").fetchall()
+            self.assertEqual(tuple(archive), (archived_later, deadline))
         self.assertEqual(restored_chat.read("gm", chat, None)["id"], chat)
         result = ProjectStore(restored_chat).handle("gm", "entries", dict(project=project["id"], before=None), None)
         self.assertEqual([item["session"] for item in result["items"]], [1, 2])

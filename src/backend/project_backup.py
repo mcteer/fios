@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 
-from .conversations import ConversationStore
+from .conversations import ARCHIVE_LIFETIME, ConversationStore
 from .enrollment import private_path
 from .job_ledger import JobLedger, encoded
 from .job_protocol import service_lock
@@ -66,7 +66,7 @@ def verify(directory):
     with closing(sqlite3.connect((directory / "conversations.sqlite").as_uri() + "?mode=ro", uri=True)) as db:
         if (db.execute("PRAGMA quick_check").fetchone()[0] != "ok"
                 or db.execute("PRAGMA foreign_key_check").fetchone() is not None
-                or db.execute("PRAGMA user_version").fetchone()[0] not in (0, 1, 2, 3, 4, 5, 6, 7)):
+                or db.execute("PRAGMA user_version").fetchone()[0] not in range(9)):
             raise ValueError("Incompatible content checkpoint")
     return validated_key(directory / "inference.key")
 
@@ -126,12 +126,30 @@ def restore_stage(state, snapshot, target):
         copy_content(snapshot / "conversations.sqlite", stage / "conversations.sqlite")
         private_write(stage / "inference.key", key)
         store = ConversationStore(jobs, key)
-        with store.transaction() as db:
+        with closing(jobs.connect()) as db, db:
+            store.attach(db)
+            db.execute("BEGIN IMMEDIATE")
             # A newer deletion must survive a restore from a matched older pair.
             live_content = state / "conversations.sqlite"
             if live_content.exists() or live_content.is_symlink():
                 private_path(live_content)
                 db.execute("ATTACH DATABASE ? AS live_content", (live_content.absolute().as_uri() + "?mode=ro",))
+                for (conversation,) in db.execute("""SELECT c.id FROM content.conversations c
+                       JOIN live_content.conversations l ON l.id=c.id AND l.owner=c.owner
+                       WHERE c.deleted=0 AND l.deleted=1""").fetchall():
+                    store.erase(db, conversation)
+                if db.execute("SELECT 1 FROM live_content.sqlite_schema WHERE name='archived_chats'").fetchone():
+                    # Preserve current deadlines and any explicit restore since the snapshot.
+                    db.execute("""DELETE FROM content.archived_chats WHERE conversation IN
+                               (SELECT id FROM live_content.conversations)""")
+                    columns = {c["name"] for c in db.execute("PRAGMA live_content.table_info(archived_chats)")}
+                    deadline = "a.expires_at" if "expires_at" in columns else "?"
+                    parameters = () if "expires_at" in columns else (jobs.wall() + ARCHIVE_LIFETIME,)
+                    db.execute(f"""INSERT INTO content.archived_chats(conversation,expires_at)
+                                  SELECT a.conversation,{deadline} FROM live_content.archived_chats a
+                                  JOIN live_content.conversations l ON l.id=a.conversation
+                                  JOIN content.conversations c ON c.id=l.id AND c.owner=l.owner
+                                  WHERE c.deleted=0 AND l.deleted=0""", parameters)
                 if db.execute("SELECT 1 FROM live_content.sqlite_schema "
                               "WHERE name='project_tombstones' AND type='table'").fetchone():
                     db.execute("""INSERT OR IGNORE INTO content.project_tombstones
@@ -145,10 +163,14 @@ def restore_stage(state, snapshot, target):
                                   WHERE r.scope != '' AND r.reply = '{}'
                                     AND NOT EXISTS (SELECT 1 FROM live_content.projects p
                                                     WHERE p.id = r.scope)""")
+            store.expire_archived(db)
+            store.reconcile(db)
             projects = ProjectStore(store)
             for (project,) in db.execute("""SELECT p.id FROM content.projects p
                                             JOIN content.project_tombstones t ON t.id=p.id""").fetchall():
                 projects.erase(db, project)
+            db.execute("""DELETE FROM content.art_scopes WHERE conversation IN
+                          (SELECT id FROM content.conversations WHERE deleted=1)""")
             SearchStore.invalidate(db)
             ResearchStore.invalidate(db)
             CodeAdmission.invalidate(db)

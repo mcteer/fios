@@ -2,6 +2,7 @@
 
 from decimal import Decimal, localcontext
 import json
+from math import ceil
 import re
 import secrets
 from statistics import median
@@ -12,6 +13,12 @@ from .operation_mailbox import COMMAND, LIFETIME, RECEIPT, sign, verify
 from .orbstack_recovery import RECOVERY_SERVICES
 
 RELEASE_VERBS = ("stage", "apply", "rollback")
+REPORT_RANGES = {"1h": (300, 12), "24h": (3600, 24), "7d": (86400, 7), "30d": (86400, 30)}
+REPORT_GROUPS = {"workload", "model", "user"}
+WORKLOADS = {"general-chat": "Chat", "coding": "Coding", "paired-coding": "Paired coding",
+             "large-moe": "Large MoE", "deep-research": "Deep Research"}
+PRODUCTION_JOBS = """owner='local-operator' AND json_extract(intent,'$.resource_class')
+                     IN ('inference','campaign_art','project_test','project_review')"""
 
 
 class Operations:
@@ -93,6 +100,17 @@ class Operations:
         """)
         db.execute("CREATE INDEX IF NOT EXISTS operations_usage_window ON operations_usage(received)")
         db.execute("CREATE INDEX IF NOT EXISTS operations_event_window ON events(at,state)")
+        Operations.initialize_samples(db)
+
+    @staticmethod
+    def initialize_samples(db):
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS operation_samples (
+                at INTEGER NOT NULL, host TEXT NOT NULL, used INTEGER, memory INTEGER,
+                load REAL, cpu REAL, queued INTEGER,
+                PRIMARY KEY(at,host)
+            )
+        """)
 
     @staticmethod
     def authorize(role):
@@ -106,6 +124,149 @@ class Operations:
     @staticmethod
     def draining(db):
         return {row[0] for row in db.execute("SELECT host FROM operation_hosts WHERE draining=1")}
+
+    def sample_hosts(self, at, hosts):
+        with self.jobs.transaction() as db:
+            queued = db.execute("SELECT count(*) FROM jobs WHERE state='queued'").fetchone()[0]
+            rows = [(at, host, sample.get("memory_used_bytes"), sample.get("memory_bytes"),
+                     sample.get("load_1m"), sample.get("cpu_busy_pct"), None)
+                    for host, sample in hosts.items()]
+            rows.append((at, "cluster", None, None, None, None, queued))
+            db.executemany("INSERT OR IGNORE INTO operation_samples VALUES (?,?,?,?,?,?,?)", rows)
+            db.execute("DELETE FROM operation_samples WHERE at<?", (at - 86400,))
+
+    def host_history(self, role, period):
+        self.authorize(role)
+        if period not in ("1h", "24h"):
+            raise Rejected("invalid")
+        width, minutes = (60, 60) if period == "1h" else (900, 96)
+        until = int(self.jobs.wall())
+        start = until - minutes * width
+        with self.jobs.transaction(write=False) as db:
+            samples = [dict(row) for row in db.execute("""
+                SELECT host, ? + (at-?)/? * ? AS at,
+                    avg(100.0 * used/memory) AS ram, avg(load) AS load,
+                    avg(cpu) AS cpu, max(queued) AS queued, count(*) AS samples
+                FROM operation_samples WHERE at>=? AND at<=?
+                GROUP BY host,2 ORDER BY 2,host
+            """, (start, start, width, width, start, until))]
+            events = [dict(row) for row in db.execute("""
+                SELECT e.at,o.host,json_extract(o.request,'$.verb') AS action,e.state,e.reason
+                FROM operation_events e JOIN operations o ON o.id=e.operation
+                WHERE e.at>=? AND e.state IN ('succeeded','failed','failed-held','reverted','expired')
+                ORDER BY e.at DESC,e.position DESC LIMIT 40
+            """, (start,))]
+        return dict(start=start, end=until, step=width, samples=samples, events=events)
+
+    def maintenance(self, role):
+        self.authorize(role)
+        with self.jobs.transaction(write=False) as db:
+            incarnation = self.jobs.incarnation(db)
+            history = [dict(row) for row in db.execute("""
+                SELECT o.id,o.host,o.actor,o.state,o.reason,
+                    json_extract(o.request,'$.verb') AS action,
+                    json_extract(o.request,'$.revision') AS revision,
+                    json_extract(o.request,'$.previous') AS previous,
+                    min(e.at) AS started,max(e.at) AS updated
+                FROM operations o JOIN operation_events e ON o.id=e.operation
+                WHERE o.incarnation=? GROUP BY o.id ORDER BY max(e.position) DESC LIMIT 30
+            """, (incarnation,))]
+            staged = [dict(row) for row in db.execute("""
+                SELECT host,revision,previous,component FROM operation_stages
+                WHERE incarnation=? ORDER BY rowid DESC LIMIT 24
+            """, (incarnation,))]
+            for item in history:
+                item["events"] = [dict(row) for row in db.execute("""
+                    SELECT state,reason,at FROM operation_events WHERE operation=?
+                    ORDER BY position DESC LIMIT 12
+                """, (item["id"],))][::-1]
+        return dict(history=history, staged=staged)
+
+    def usage_report(self, role, period, group):
+        self.authorize(role)
+        if not isinstance(period, str) or not isinstance(group, str) or period not in REPORT_RANGES or group not in REPORT_GROUPS:
+            raise Rejected("invalid")
+        width, count = REPORT_RANGES[period]
+        end = self.jobs.wall()
+        start = end - width * count
+        buckets = [dict(at=start + index * width, requests=0, completed=0, failed=0) for index in range(count)]
+        groups = {}
+        waits, durations, replies = [], [], []
+        with self.jobs.transaction(write=False) as db:
+            active = db.execute(f"""
+                SELECT j.state, count(*) AS total, min((SELECT max(at) FROM events
+                       WHERE job=j.id AND state='queued')) AS oldest
+                FROM jobs j WHERE j.state IN ('queued','preparing','running','stopping')
+                AND {PRODUCTION_JOBS}
+                GROUP BY j.state
+            """).fetchall()
+            rows = db.execute(f"""
+                WITH submitted AS (
+                    SELECT j.id,min(e.at) AS submitted FROM events e JOIN jobs j ON j.id=e.job
+                    WHERE e.at BETWEEN ? AND ? AND e.state='queued' AND {PRODUCTION_JOBS}
+                    GROUP BY j.id
+                )
+                SELECT s.submitted,j.state,j.usage,
+                       json_extract(j.intent,'$.alias') AS alias,
+                       json_extract(j.intent,'$.profile') AS model,
+                       json_extract(j.intent,'$.resource_class') AS resource,
+                       json_extract(j.intent,'$.mode') AS mode,
+                       json_extract(j.intent,'$.research_run') AS research_run,
+                       (SELECT min(at) FROM events WHERE job=j.id AND state='preparing') AS started,
+                       (SELECT max(at) FROM events WHERE job=j.id
+                        AND state IN ('succeeded','failed','expired','cancelled')) AS finished
+                FROM submitted s JOIN jobs j ON j.id=s.id
+                WHERE (SELECT min(at) FROM events WHERE job=j.id AND state='queued')>=?
+            """, (start, end, start))
+            for row in rows:
+                workload = ("Image generation" if row["resource"] == "campaign_art" else
+                            "Code tools" if row["resource"] in ("project_test", "project_review") else
+                            "Project drafts" if row["mode"] in ("session", "campaign", "handout", "one-shot") else
+                            "Research jobs" if row["research_run"]
+                            else WORKLOADS.get(row["alias"], "Inference"))
+                if group == "workload":
+                    label = workload
+                elif group == "model":
+                    label = (workload + " · " + row["model"][:12]) if row["model"] else workload
+                else:
+                    label = "Local operator"
+                totals = groups.setdefault(label, dict(label=label, requests=0, completed=0, failed=0,
+                                                       measured=0, estimated=0, unknown=0))
+                bucket = buckets[min(count - 1, max(0, int((row["submitted"] - start) // width)))]
+                for item in (bucket, totals):
+                    item["requests"] += 1
+                    item["completed"] += row["state"] == "succeeded"
+                    item["failed"] += row["state"] in ("failed", "expired")
+                usage = json.loads(row["usage"]) if row["usage"] else {}
+                for direction in ("input", "output"):
+                    token = usage.get(direction, {})
+                    kind = token.get("kind")
+                    if kind in ("measured", "estimated"):
+                        totals[kind] += token["value"]
+                    else:
+                        totals["unknown"] += 1
+                if row["started"] is not None and row["started"] >= row["submitted"]:
+                    waits.append(row["started"] - row["submitted"])
+                if row["finished"] is not None and row["finished"] >= row["submitted"]:
+                    duration = row["finished"] - row["submitted"]
+                    durations.append(duration)
+                    if row["state"] == "succeeded" and workload in ("Chat", "Coding", "Paired coding", "Large MoE"):
+                        replies.append(duration)
+        def timing(values):
+            ordered = sorted(values)
+            return dict(samples=len(ordered), p50=median(ordered) if ordered else None,
+                        p95=ordered[ceil(len(ordered) * .95) - 1] if len(ordered) >= 20 else None)
+        queue = next((row for row in active if row["state"] == "queued"), None)
+        ranked = sorted(groups.values(), key=lambda item: (-item["requests"], item["label"]))
+        if len(ranked) > 16:
+            rest = ranked[15:]
+            ranked[15:] = [dict(label="Other models", **{
+                field: sum(row[field] for row in rest) for field in rest[0] if field != "label"})]
+        return dict(start=start, end=end, step=width, buckets=buckets, groups=ranked,
+                    active={row["state"]: row["total"] for row in active},
+                    oldest_queued_seconds=max(0, end - queue["oldest"]) if queue and queue["oldest"] else None,
+                    queue_wait=timing(waits), reply_ready=timing(replies), end_to_end=timing(durations),
+                    attribution="local_operator")
 
     def event(self, db, operation, state, reason):
         db.execute("INSERT INTO operation_events(operation,state,reason,at) VALUES (?,?,?,?)",

@@ -3,21 +3,46 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cluster overview · fios</title>
+$sidebar_head
+  <title>Admin · fios</title>
   <link rel="stylesheet" href="/style.css">
 </head>
-<body>
-  <nav aria-label="Main"><strong>fios</strong><span>Local administration</span></nav>
+<body class="cluster-page">
+<div class="workspace-shell">
+  <aside class="workspace-sidebar">
+    <div class="workspace-brand">fios</div>
+    $workspace_links
+  </aside>
   <main>
     <header class="overview">
-      <div><h1>Cluster overview</h1><p>$reporting of $total hosts reporting</p></div>
-      $chat
-      <a class="refresh" href="/">Refresh status</a>
+      <div><h1>Admin</h1><p id="cluster-reporting">$reporting of $total hosts reporting</p></div>
+      <span class="overview-actions">Inventory updated <time id="cluster-checked">$checked</time></span>
     </header>
-    <section aria-label="Cluster hosts">$cards</section>
-    $pair
+    <nav aria-label="Admin sections"><a href="#cluster-hosts">Overview</a>$section_links</nav>
+    <aside id="cluster-attention" aria-label="Dispatch issues" hidden></aside>
+    <aside id="admin-incidents" aria-label="Needs attention" hidden></aside>
+    <dl id="cluster-summary" aria-label="Dispatch summary" hidden>
+      <div><dt>Ready for dispatch</dt><dd data-summary="ready">—</dd></div>
+      <div><dt>Queued jobs</dt><dd data-summary="queued">—</dd></div>
+      <div><dt>Reserved hosts</dt><dd data-summary="reserved">—</dd></div>
+      <div><dt>Errors in the last hour</dt><dd data-summary="errors">—</dd></div>
+    </dl>
+    <section id="cluster-workloads" class="admin-section" aria-labelledby="workload-title" hidden>
+      <div class="admin-section-heading"><h2 id="workload-title">Workload readiness</h2></div>
+      <ul id="workload-list" class="admin-workloads"></ul>
+    </section>
+    <section id="cluster-hosts" aria-labelledby="cluster-hosts-title">
+      <h2 id="cluster-hosts-title">Hosts</h2>
+      <div class="cluster-hosts">$cards</div>
+    </section>
+    $history
+    <div class="admin-insights">
+      $pair
+    </div>
+    $usage
     $operations
-    <footer>Checked <time>$checked</time></footer>
   </main>
+</div>
+<script src="/admin-insights.js" defer></script><script src="/operations.js" defer></script>
 </body>
 </html>

@@ -55,6 +55,21 @@ class ProfileTests(unittest.TestCase):
         self.assertNotEqual(profile.revision, next_profile.revision)
         self.assertEqual(profile.document()["settings"]["temperature"], 0)
 
+    def test_reasoning_budgets_require_a_studio_profile_and_answer_headroom(self):
+        from backend.model_catalog import Profile, thinking_settings
+
+        budgets = {"low": 64, "medium": 128, "high": 256, "extra-high": 512}
+        settings = {"temperature": 0, "thinking_budgets": budgets}
+        document = {**self.manifest(), "alias": "coding", "host_class": "m3-ultra-studio",
+                    "output": 768, "settings": settings}
+        profile = Profile.parse(document).document()
+        self.assertEqual(thinking_settings(profile, "high"), ("xhigh", 256))
+        self.assertEqual(thinking_settings(profile, "extra-high"), ("xhigh", 512))
+        for invalid in ({**document, "output": 512}, {**self.manifest(), "settings": settings},
+                        {**document, "settings": {**settings, "thinking_budgets": {**budgets, "high": 128}}}):
+            with self.assertRaises(Rejected):
+                Profile.parse(invalid)
+
     def test_invalid_caps_and_host_are_rejected(self):
         from backend.model_catalog import Profile
 

@@ -26,11 +26,14 @@ class InferenceWorker:
         self.clock = clock
         self.stopping = stopping
         self.resident = None
+        self.retained_runtime = None
         self.prepared = None
 
     def report(self):
         if self.paired_runtime:
             self.paired_runtime.check_budget()
+        if self.retained_runtime is not None:
+            self.retained_runtime.check_budget()
         data = self.describe_capacity(self.resident)
         if self.art_runtime is not None:
             data = {**data, "art_revision": self.art_runtime.revision}
@@ -49,6 +52,7 @@ class InferenceWorker:
                 or self.sandbox_runtime is not None and not self.sandbox_runtime.quiescent()):
             raise Rejected("cleanup_required", 409)
         self.resident = None
+        self.retained_runtime = None
         sample = self.describe_capacity(None)
         if self.art_runtime is not None:
             sample = {**sample, "art_revision": self.art_runtime.revision}
@@ -66,8 +70,25 @@ class InferenceWorker:
             self.prepared = None
             self.reconcile(offer)
             return
+        if (action == "wait" and self.runtime is not None and offer.get("preload") == self.runtime.revision
+                and hasattr(self.runtime, "preload") and self.retained_runtime is None and not self.stopping()):
+            self.runtime.arm()
+            self.runtime.preload(self.clock() + 10)
+            self.retained_runtime = self.runtime
+            self.resident = self.runtime.revision
+            self.report()
+            return
         if action == "prepare":
             grant = {key: offer[key] for key in ("epoch", "job", "generation", "grant")}
+            if self.retained_runtime is not None and (
+                    offer["profile"] != self.resident or "pair" in offer or "trial" in offer
+                    or "campaign_art" in offer or "sandbox" in offer or "defensive_review" in offer):
+                self.retained_runtime.stop()
+                if not self.retained_runtime.quiescent():
+                    raise Rejected("cleanup_required", 409)
+                self.retained_runtime = None
+                self.resident = None
+                self.report()
             if "campaign_art" in offer:
                 if (self.art_runtime is None or self.art_runtime.revision != offer["profile"]
                         or not self.art_runtime.quiescent()):
@@ -116,6 +137,9 @@ class InferenceWorker:
         except (OSError, ValueError, TimeoutError, SubprocessError) as error:
             runtime = self.execution_runtime(start)
             runtime.stop()
+            if runtime is self.retained_runtime:
+                self.retained_runtime = None
+                self.resident = None
             result = ("withheld" if isinstance(error, Rejected)
                       and error.reason == "publication_withheld" else "failed")
             try:
@@ -479,11 +503,14 @@ class InferenceWorker:
                             return
                 runtime.stop()
                 raise
-        # End model residency before invoking publication policy, particularly
-        # on the Mini where two model footprints can exceed the qualified cap.
-        runtime.stop()
-        if not runtime.quiescent():
-            raise Rejected("cleanup_required", 409)
+        keep_resident = hasattr(runtime, "preload")
+        if keep_resident:
+            self.retained_runtime = runtime
+            self.resident = runtime.revision
+        else:
+            runtime.stop()
+            if not runtime.quiescent():
+                raise Rejected("cleanup_required", 409)
         if self.stopping():
             raise Rejected("fenced", 409)
         if "trial" in start or ("pair" in start and not start["reporter"]):
@@ -532,7 +559,8 @@ class InferenceWorker:
                 publication.result()
         else:
             self.transfer("publish", {**grant, "frames": frames})
-        self.control("finish", {**grant, "result": "ok", "usage": usage, **diagnostics})
+        self.control("finish", {**grant, "result": "ok", "usage": usage, **diagnostics,
+                                **({"resident": runtime.revision} if keep_resident else {})})
 
     def generate(self, start, grant, deadline):
         if "trial" in start:
@@ -541,12 +569,13 @@ class InferenceWorker:
                 answer, diagnostics = result
                 return answer, None, diagnostics
             return None, None, result
+        thinking = {"thinking": start["thinking"]} if "thinking" in start else {}
         if start.get("project_context") and start["reporter"]:
             runtime = self.execution_runtime(start)
             if runtime.revision != start["profile"]:
                 raise Rejected("profile_changed", 409)
             options, (input_limit, _) = self.messages(grant, "project-options")
-            count = runtime.fit_project(options, input_limit, deadline)
+            count = runtime.fit_project(options, input_limit, deadline, **thinking)
             self.transfer("project-fit", {**grant, "count": count})
         if "pair" in start:
             payload = self.messages(grant) if start["reporter"] else None
@@ -559,7 +588,7 @@ class InferenceWorker:
         settings = {"reject_truncated": True, "preserve_context": True} if exact_context else {}
         runtime = self.execution_runtime(start)
         answer, usage = runtime.generate(start["profile"], messages, input_limit, output_limit, deadline,
-                                         **settings)
+                                         **settings, **thinking)
         return answer, usage, {}
 
 
@@ -580,16 +609,35 @@ def run_host(args, observe):
 
     if args.runtime_state is None:
         raise ValueError("Specify a private worker runtime state directory")
-    runtime = (NativeRuntime(args.inference_config, args.runtime_state, purpose="inference")
-               if args.inference_config else None)
+    resident_text = getattr(args, "resident_text", False)
+    native = None
+    if resident_text:
+        from .resident_mlx import ResidentRuntime
+
+        if args.node == "fios-core" and args.remote:
+            raise ValueError("Resident Mini serving requires the private local worker")
+        if args.node == "fios-core":
+            # The independently managed publication checker retains the original lock.
+            serving_state = args.runtime_state / "resident-text"
+            serving_state.mkdir(mode=0o700, exist_ok=True)
+            memory = observe(args.node)["memory_bytes"]
+        else:
+            serving_state, memory = args.runtime_state, None
+
+        def native(config):
+            return ResidentRuntime(config, serving_state, mini_memory=memory)
+    else:
+        def native(config):
+            return NativeRuntime(config, args.runtime_state, purpose="inference")
+
+    runtime = native(args.inference_config) if args.inference_config else None
     paired_runtime = None
     if args.pair_config:
         from .paired_runtime import PairedRuntime
 
         paired_runtime = PairedRuntime(args.pair_config, args.runtime_state, args.node)
     research_config = getattr(args, "research_config", None)
-    research_runtime = (NativeRuntime(research_config, args.runtime_state, purpose="inference")
-                        if research_config else None)
+    research_runtime = native(research_config) if research_config else None
     if runtime and runtime.profile_document["alias"] == RESEARCH_ALIAS and research_runtime is None:
         research_runtime, runtime = runtime, None
     if runtime and runtime.profile_document["alias"] == RESEARCH_ALIAS:

@@ -37,6 +37,22 @@ class FoundationTests(unittest.TestCase):
         self.assertEqual(read_node(self.directory, self.node, self.now - 1)["state"], "invalid")
         self.assertEqual(read_node(self.directory, "studio-a", self.now)["state"], "awaiting")
 
+    def test_occupied_memory_counts_resident_anonymous_wired_and_compressed_pages(self):
+        stats = (
+            "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
+            "Anonymous pages: 100000.\nPages purgeable: 10000.\nPages wired down: 5000.\n"
+            "Pages occupied by compressor: 5000.\nFile-backed pages: 200000.\n"
+        )
+        used = host_agent.memory_used_bytes(stats)
+        self.assertEqual(used, 100000 * 16384)
+        self.assertIsNone(host_agent.memory_used_bytes(stats.split("Pages wired down")[0]))
+        sample = dict(self.sample, memory_used_bytes=used)
+        host_agent.publish(self.directory, sample)
+        self.assertEqual(read_node(self.directory, self.node, self.now)["observation"], sample)
+        for invalid in (True, -1, self.sample["memory_bytes"] + 1):
+            with self.assertRaises(ValueError):
+                host_agent.publish(self.directory, dict(sample, memory_used_bytes=invalid))
+
     def test_new_export_is_readable_under_a_private_umask(self):
         export = self.directory / "private" / "observations"
         old = os.umask(0o077)
@@ -117,7 +133,7 @@ class FoundationTests(unittest.TestCase):
             with patch.object(core, "time", SimpleNamespace(time=lambda: at)):
                 status, body = request("/")
             self.assertEqual(status, 200)
-            self.assertEqual(body.count(b"<article>"), 3)
+            self.assertEqual(body.count(b"<article data-inventory-host="), 3)
             return body
 
         body = overview(self.now)
@@ -129,9 +145,9 @@ class FoundationTests(unittest.TestCase):
         host_agent.publish(self.directory, self.sample)
         observed = datetime.fromtimestamp(self.now, timezone.utc)
         measurements = (
-            b"<dt>Physical memory</dt><dd>24.0 GiB</dd>",
+            b"<dt>Physical Memory</dt><dd>24.0 GiB</dd>",
             b"<dt>Logical CPUs</dt><dd>12</dd>",
-            b"<dt>Load average (1 min)</dt><dd>1.50</dd>",
+            b"<dt>Load Average (1 min)</dt><dd>1.50</dd>",
             f"<dt>Observed</dt><dd>{observed:%Y-%m-%d %H:%M:%S} UTC</dd>".encode(),
         )
         for age, label, count in ((30, b"Reporting", b"1"), (31, b"Stale sample", b"0")):

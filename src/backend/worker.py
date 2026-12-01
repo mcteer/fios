@@ -2,13 +2,14 @@
 
 import http.client
 import json
+import os
 import random
 import re
 import socket
 import ssl
 import time
 
-from .inventory import read_services
+from .inventory import EXTENDED_FIELDS, active_artifact, read_services
 from .machine_tls import context, management_address
 from .wire import read_reply
 
@@ -30,6 +31,8 @@ class Reporter:
         self.target = address, port, server_name, tls
         self.session = None
         self.sequence = 0
+        self.report_memory_usage = True
+        self.report_extended_metrics = True
         self.observations = observations
         self.operation_relay = operation_relay
         self.release_relay = release_relay
@@ -63,9 +66,31 @@ class Reporter:
                 raise ValueError("Invalid session reply")
             self.session = data["session"]
             self.sequence = 0
+            self.report_memory_usage = True
+            self.report_extended_metrics = True
         self.sequence += 1
         report = dict(observe(self.node), session=self.session, sequence=self.sequence)
+        artifact = active_artifact(os.environ.get("FIOS_ACTIVE_ARTIFACT"))
+        if artifact:
+            report["active_artifact"] = artifact
+        if not self.report_memory_usage:
+            report.pop("memory_used_bytes", None)
+        if not self.report_extended_metrics:
+            for field in EXTENDED_FIELDS:
+                report.pop(field, None)
         status, reply = self.request("/v1/heartbeats", report)
+        if status == 400 and reply == b'{"reason": "invalid"}' and report.keys() & EXTENDED_FIELDS:
+            for field in EXTENDED_FIELDS:
+                report.pop(field, None)
+            status, reply = self.request("/v1/heartbeats", report)
+            if status in (204, 400):
+                self.report_extended_metrics = False
+        if status == 400 and reply == b'{"reason": "invalid"}' and "memory_used_bytes" in report:
+            # A controller rollback can restore the original heartbeat schema.
+            del report["memory_used_bytes"]
+            status, reply = self.request("/v1/heartbeats", report)
+            if status == 204:
+                self.report_memory_usage = False
         if status == 409 and reply == b'{"reason": "session"}':
             self.session = None
             if retry_session:
