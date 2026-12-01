@@ -45,10 +45,11 @@ Publish reports with claim-level sources, available publication dates, retrieval
 | Spec | Deliverable |
 | --- | --- |
 | 012 | [Campaign art and digital PNG handouts](012-campaign-art/spec.md). Evaluate Z-Image-Turbo, species anatomy and palettes, player publication and screen-ready PNG export under T013. [Plan](012-campaign-art/plan.md) · [Tasks](012-campaign-art/tasks.md) |
-| 013 | A redesigned, functional private web UI on the Mini. |
-| 014 | [Image model post-training](014-image-post-training/spec.md) for first-pass D&D artwork and single-photo character likeness. |
-| 015 | Google sign-in, admin and user roles, scoped API keys, and private API and MCP access for coding harnesses. |
-| 016 | Public HTTPS ingress and v1 release. Verify access denial, credential revocation, backup restoration and rollback before opening ingress. |
+| 013 | [Chat workspace](013-chat-workspace/spec.md). A chat-first private UI on the Mini with a single composer, contextual tools and persistent navigation. |
+| 014 | Inline diagrams in chat for technical architecture and general workflows. |
+| 015 | [D&D model post-training](015-image-post-training/spec.md) for first-pass artwork, single-photo character likeness, and expert narration and Dungeon Master support. |
+| 016 | Google sign-in, admin and user roles, scoped API keys, and private API and MCP access for coding harnesses. |
+| 017 | [Public HTTPS ingress and v1 release](017-public-https-ingress/spec.md). Serve `fios.mcteer.dev` through Caddy with Cloudflare DNS-01 certificate renewal after private authentication qualifies. |
 
 ### Spec 013 · Private web UI
 
@@ -58,13 +59,21 @@ Design the conversation, Project and operations screens together. Use a consiste
 
 Accept the milestone on the persistent OrbStack installation. From its landing page, send a message to the Mini’s native small model and reopen the reply from history after a UI restart. Exercise Studio-backed research with citations, code review and an explicit sandbox run, and campaign handout generation and download. With the Mini worker stopped, verify that chat identifies the unavailable service and the admin view distinguishes a reporting Mac from an inference worker with fresh capacity. Restore the worker and send another message through the same UI.
 
-### Spec 014 · D&D image fidelity and model post-training
+### Spec 014 · Diagrams in chat
 
-After the Spec 013 UI meets its acceptance criteria, [Spec 014](014-image-post-training/spec.md) takes both quality improvements deferred from 012. First-pass D&D artwork matched four of eight fresh prompts. Single-photo character likeness scored five of twelve in blind recognition, with eleven required. The spec covers model post-training, separate blind retests and keeping Z-Image-Turbo for general artwork.
+Generate a labeled diagram inline from a plain-language request. Prioritize technical architecture, network topology and data flows. Also support general flowcharts with decisions, branches and loops. A follow-up in the same chat can revise the diagram.
+
+Use the supplied Vault architecture example as an acceptance case. The reader should be able to trace the internal load balancer to three Vault nodes across availability zones, identify the Auto Scaling group and VPC boundaries, distinguish per-node Raft storage from the KMS auto-unseal dependency, and see that leadership can move. Check labels, arrow direction and group membership against the requested architecture. For a general flowchart, verify both outcomes of a decision and the return path of a revision loop. Both examples must remain legible in the dark chat theme and on a narrow screen.
+
+### Spec 015 · D&D artwork and Dungeon Master post-training
+
+Following the diagram milestone, [Spec 015](015-image-post-training/spec.md) takes both quality improvements deferred from 012. First-pass D&D artwork matched four of eight fresh prompts. Single-photo character likeness scored five of twelve in blind recognition, with eleven required. The spec covers model post-training, separate blind retests and keeping Z-Image-Turbo for general artwork.
+
+Post-train an existing language model for expert D&D narration and Dungeon Master support. Evaluate it against the current campaign workflow on the Studios using held-out campaigns, one-shots and individual sessions. Cover rules accuracy, campaign continuity, player agency and separation of GM-only information from player-facing replies.
 
 ## Coding-harness access via API and MCP
 
-Deliver in Spec 015 as the private identity and integration portion of [foundation milestone T014](001-platform-foundation/tasks.md#following-milestones). Qualify clients on private ingress. Spec 016 completes the public release.
+Deliver in Spec 016 as the private identity and integration portion of [foundation milestone T014](001-platform-foundation/tasks.md#following-milestones). Qualify clients on private ingress. Spec 017 completes the public release.
 
 - **Inference API.** Provide an OpenAI-compatible endpoint for model discovery and streaming chat completions. Route approved model aliases through the existing scheduler and publication controls. Verify cancellation on disconnect, token usage reporting and errors for unavailable capacity or exceeded limits.
 - **MCP server.** Expose an initial set of read-only, user-scoped tools and resources for retrieving authorized Project context once T010 is available and checking owned job status. Check role, credential scope and resource ownership on every request. Verify that MCP credentials cannot invoke administrative actions or access another user's data.

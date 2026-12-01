@@ -2,14 +2,14 @@
 
 A GM can create campaign artwork, return to it later, and put an approved illustration alongside a clue that players can read. The Mini hosts the private Project interface. Art is generated locally on a qualified Studio. Foundation T013 supplies the content boundaries and Spec 008 supplies Project and player-edition ownership.
 
-**Status** · Implementation and isolated Mini/Studio A qualification complete. First-pass D&D fidelity and single-photo likeness continue in Spec 014. [Measured results and release disposition](tasks.md#release-disposition-and-blind-portrait-review)
+**Status** · Implementation and isolated Mini/Studio A qualification complete. First-pass D&D fidelity and single-photo likeness continue in Spec 015. [Measured results and release disposition](tasks.md#release-disposition-and-blind-portrait-review)
 
 ## Clarifications
 
 ### Session 2026-11-29
 
 - Q: Which downloads do you want for the first illustrated handouts? → A: One PNG handout for digital play, with the illustration and clue combined. The group uses screens exclusively.
-- The owner approved closing 012 with a failed feature disabled. Passing features retain their release criteria. The deferred D&D image-fidelity work belongs with model post-training in [Spec 014](../014-image-post-training/spec.md). Photo-to-character also moves to Spec 014 following its failed blind review (5 of 12 recognized, 11 required). Keep its dedicated placement disabled. Preserve the original thresholds and measured outcomes for requalification.
+- The owner approved closing 012 with a failed feature disabled. Passing features retain their release criteria. The deferred D&D image-fidelity work belongs with model post-training in [Spec 015](../015-image-post-training/spec.md). Photo-to-character also moves to Spec 015 following its failed blind review (5 of 12 recognized, 11 required). Keep its dedicated placement disabled. Preserve the original thresholds and measured outcomes for requalification.
 
 ## User Scenarios & Testing
 
