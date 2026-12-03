@@ -245,6 +245,8 @@ class NativeRuntime:
     def check_prompt(self, messages, limit, deadline, *, reasoning=None, tools=None):
         if self.enable_thinking and tools is None:
             return self.check_research_prompt(messages, limit, deadline)
+        # The OpenAI wire uses a JSON string for arguments. The pinned
+        # tokenizer template expects the corresponding argument object.
         code = (
             "from transformers import AutoTokenizer\n"
             "import json,sys\n"
@@ -255,9 +257,17 @@ class NativeRuntime:
             "tools=payload['tools']\n"
             "kwargs={'enable_thinking':False} if sys.argv[3]=='plain' else {}\n"
             "if len(sys.argv)>4: kwargs={'enable_thinking':True,'reasoning_effort':sys.argv[4]}\n"
-            "if tools is not None: kwargs['tools']=tools\n"
+            "template_messages=messages\n"
+            "if tools is not None:\n"
+            "    import copy\n"
+            "    kwargs['tools']=tools\n"
+            "    template_messages=copy.deepcopy(messages)\n"
+            "    for message in template_messages:\n"
+            "        for call in message.get('tool_calls', []):\n"
+            "            function=call['function']\n"
+            "            function['arguments']=json.loads(function['arguments'])\n"
             "while True:\n"
-            "    tokens=tokenizer.apply_chat_template(messages,tokenize=True,return_dict=False,"
+            "    tokens=tokenizer.apply_chat_template(template_messages,tokenize=True,return_dict=False,"
             "add_generation_prompt=True,**kwargs)\n"
             "    if not tokens: raise SystemExit(1)\n"
             "    if len(tokens)<=int(sys.argv[2]): break\n"
