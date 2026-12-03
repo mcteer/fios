@@ -138,6 +138,22 @@ class InferenceAPITest(unittest.TestCase):
         self.assertEqual(submission["alias"], "coding")
         self.assertEqual(submission["coding_slot"], "studio-b")
 
+    def test_studio_followup_can_queue_during_worker_cleanup(self):
+        bridge = Bridge()
+        bridge.targeted = {
+            "flash-next-edge-a": {"available": True, "reason": "occupied", "output": 512},
+            "flash-next-edge-b": {"available": True, "reason": "waiting_capacity", "output": 512},
+        }
+        with self.connection(bridge) as client:
+            with self.request(client, model="flash-next-edge-a") as response:
+                self.assertEqual(response.status, 200)
+                response.read()
+            with self.request(client, model="flash-next-edge-b") as response:
+                self.assertEqual(response.status, 503)
+                response.read()
+        [submission] = [data for action, data in bridge.calls if action == "submit"]
+        self.assertEqual(submission["coding_slot"], "studio-a")
+
     def test_structured_request_preserves_leading_system_blocks(self):
         from backend.inference_api import completion_request
         from backend.enrollment import Rejected

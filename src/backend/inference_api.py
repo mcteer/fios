@@ -194,13 +194,16 @@ class InferenceHandler(BaseHTTPRequestHandler):
     def complete(self, alias, prompt, stream, include_usage, limit, payload):
         catalog = self.call("catalog", {})
         entry = catalog["aliases"].get(alias, {})
-        if entry.get("reason") != "ready":
+        target = coding_completion.STUDIO_MODELS.get(alias)
+        # The prior tool turn can publish before the worker releases its hold.
+        # Let the native scheduler queue the next turn on the same Studio.
+        reason = entry.get("reason")
+        if reason != "ready" and not (target and entry.get("available") is True and reason == "occupied"):
             raise BridgeError("model_unavailable", 503)
         if payload is not None and entry.get("structured_tools") is not True:
             raise BridgeError("model_tools_unavailable", 503)
         if limit is not None and (entry.get("output") is None or limit < entry["output"]):
             raise BridgeError("unsupported_output_limit", 400)
-        target = coding_completion.STUDIO_MODELS.get(alias)
         conversation = self.call("create", {"key": secrets.token_hex(16)})["id"]
         job = None
         terminal = False
