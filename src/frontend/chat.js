@@ -399,10 +399,16 @@ function wantsImage(text) {
 function narrationMode(text) {
   if (!["campaign", "general"].includes(projectScope?.kind)) return null;
   if (draftMode) return "session";
+  const request = /^(?:(?:please|i want to|i need you to|can you|could you)\s+)?(?:create|draft|write|plan|outline)\s+(?:(?:a|an|the|my|our|next|d&d|dungeons (?:and|&) dragons)\s+)*(session|one[- ]shot|campaign|scene)\b/i.exec(text.trim());
+  if (!request) {
+    const recentDraft = timeline?.at(-1);
+    const followUp = /^(?:continue|role[- ]?play|narrate|we (?:ask|choose|tell|go|take|offer|follow|try)|the party (?:asks|chooses|takes|goes))\b/i;
+    const specialistEffort = preferredThinking === null || preferredThinking === "medium";
+    return catalog?.campaign_narration && specialistEffort && recentDraft?.kind === "draft"
+      && followUp.test(text.trim()) ? "dialogue" : null;
+  }
   // A general Project may also contain work sessions and marketing campaigns.
   if (projectScope.kind === "general" && !/\b(?:d&d|dungeons (?:and|&) dragons|one[- ]shot)\b/i.test(text)) return null;
-  const request = /^(?:(?:please|i want to|i need you to|can you|could you)\s+)?(?:create|draft|write|plan|outline)\s+(?:(?:a|an|the|my|our|next|d&d|dungeons (?:and|&) dragons)\s+)*(session|one[- ]shot|campaign|scene)\b/i.exec(text.trim());
-  if (!request) return null;
   const mode = request[1].toLowerCase();
   return mode === "scene" ? "session" : mode.replace(" ", "-");
 }
@@ -1453,10 +1459,11 @@ async function startDraft(mode, thinking) {
     if (!draftPending) {
       const options = await api("project-generation-options", {project});
       const aliases = Object.keys(options.aliases).filter(alias => options.aliases[alias].includes(mode));
-      const studioThinking = thinking && aliases.includes("coding");
-      const model = preferredThinking === "low" ? aliases.find(alias => alias === "general-chat")
-        : studioThinking ? "coding" : aliases[0];
-      if (thinking && thinking !== "medium" && !studioThinking) throw new Error("thinking_unavailable");
+      const specialist = preferredThinking !== "low" && (!thinking || thinking === "medium") && aliases.includes("narrator");
+      const studioThinking = !specialist && thinking && aliases.includes("coding");
+      const model = specialist ? "narrator" : preferredThinking === "low"
+        ? aliases.find(alias => alias === "general-chat") : studioThinking ? "coding" : aliases[0];
+      if (thinking && thinking !== "medium" && !studioThinking && !specialist) throw new Error("thinking_unavailable");
       if (!model) throw new Error(preferredThinking === "low" ? "thinking_unavailable" : "mode_unqualified");
       draftPending = {
         thread: id, project, mode, alias: model, brief: promptBox.value, required: projectSource ? [projectSource] : [],

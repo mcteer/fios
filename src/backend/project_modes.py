@@ -47,6 +47,20 @@ def instructions(mode):
 PRESET = sha256(PRESET_BYTES + encoded({mode: instructions(mode) for mode in MODES}).encode()).hexdigest()
 
 
+DM_MODES = ("campaign", "one-shot", "session", "dialogue")
+DM_BYTES = (Path(__file__).parent.parent / "agent" / "dm_conversation.toml").read_bytes()
+DM_INSTRUCTIONS = tomllib.loads(DM_BYTES.decode())["instruction"].strip()
+
+
+def dm_instructions(mode):
+    if mode == "dialogue":
+        return DM_INSTRUCTIONS
+    return DM_INSTRUCTIONS + "\n" + instructions(mode)
+
+
+DM_PRESET = sha256(DM_BYTES + encoded({mode: dm_instructions(mode) for mode in DM_MODES}).encode()).hexdigest()
+
+
 def decision(db, jobs, mode, profile, preset, policy):
     row = db.execute("""
         SELECT sequence,result,suite FROM project_mode_decisions

@@ -75,9 +75,9 @@ def run(directory):
                       *flags]) as child:
             yield child, read(child)["worker_port"]
 
-    def worker(stack, slot, port):
+    def worker(stack, slot, port, *flags):
         child = stack.enter_context(process([sys.executable, "-B",
-            ROOT / "tests/fixtures/scheduling_worker.py", slot, str(port), signer.ca, *leaves[slot]]))
+            ROOT / "tests/fixtures/scheduling_worker.py", slot, str(port), signer.ca, *leaves[slot], *flags]))
 
         def invoke(operation, **fields):
             child.stdin.write(json.dumps([operation, fields]) + "\n")
@@ -129,6 +129,22 @@ def run(directory):
             "amount": "0.10", "currency": "USD", "tariff": "synthetic-v1",
             "unit": "token", "partial": True}
         assert a("cleanup")["status"] == 200
+
+    with service() as (_, port), ExitStack() as stack:
+        revision = "a" * 64
+        a = worker(stack, slots[0], port, "--training", revision)
+        b = worker(stack, slots[1], port)
+        assert a("sample")["status"] == b("sample")["status"] == 200
+        job = command("training-submit", "--incarnation", incarnation, "--trial", revision,
+                      "--slot", slots[0], "--seconds", "60", "--headroom", str(128 * 1024**2))["job"]["id"]
+        assert b("poll")["action"] == "wait"
+        assert a("poll")["job"] == job
+        assert a("ready")["status"] == 200
+        assert a("poll")["action"] == "start"
+        assert a("finish", result="ok", training_candidate="b" * 64, training_lineage="c" * 64, training_base="a" * 64)["status"] == 200
+        assert command("training-status", job)["job"]["candidates"] == {}
+        assert a("cleanup")["status"] == 200
+        assert command("training-status", job)["job"]["candidates"] == {slots[0]: "b" * 64}
 
     with service() as (core, port), ExitStack() as stack:
         a, b = [worker(stack, slot, port) for slot in slots]

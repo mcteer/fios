@@ -40,7 +40,7 @@ The GM submits one permissioned local portrait in an owned campaign and describe
 ### Functional requirements
 
 - **FR-001** Route natural-language campaign requests through the existing chat and Project flows, honoring ownership, named setting, overrides and audience. Preserve ordinary chat, general Z-Image-Turbo artwork and qualified two-image edits.
-- **FR-002** Improve first-pass D&D artwork on body proportions, species traits and palette, equipment silhouette, period-appropriate styling, named landmarks and composition. Keep explicit choices and returning-character continuity.
+- **FR-002** Improve first-pass D&D artwork on body proportions, species traits and palette, equipment silhouette, period-appropriate styling, named landmarks and composition. Match the approved fantasy references' painterly light, textured materials and readable architecture through the middle distance. Preserve the named setting's distinctive geometry where the requested view can show it. Default to medieval fantasy clothing, armor, equipment and scenery. Honor explicit steampunk requests while preserving named props and places. Keep explicit choices and returning-character continuity.
 - **FR-003** Score the art specialist, its unmodified base, and the frozen Z-Image-Turbo and Qwen artwork on the same fresh prompts, settings appropriate to each model, sizes and fixed seeds. Separate first attempts from retry-selected examples.
 - **FR-004** Post-train an existing language model for campaign planning, one-shots, session prep, scene narration, NPC dialogue and multi-turn improvisation. Ground the story in the named setting, its people, classes, landmarks and artifacts. Respect the table’s tone, boundaries and player agency.
 - **FR-005** Scope session context to the authorized audience and Project. Keep proposed lore private until the GM adopts it and require the existing publication approval for player material.
@@ -52,6 +52,9 @@ The GM submits one permissioned local portrait in an owned campaign and describe
 - **FR-011** Keep private content, models and training artifacts local and access-controlled. Retain only authorized artifacts for their declared term, remove failed intermediates, and trace downstream withdrawal without exposing original content through reports or Git.
 
 - **FR-012** Give both specialists a shared, source-attributed account of species and lineages, classes and vocations, places and landmarks, weapons, and items or artifacts. Each must distinguish neighboring concepts and honor explicit homebrew. A class can inform voice, traditions, clothing or possessions without fixing the character’s appearance or choices.
+- **FR-013** Select an image base that already renders accurate lawful adult figure anatomy. Keep adult anatomy examples out of the D&D fit. Verify that the selected adapter preserves the base capability with a separate, matched local review. Keep the existing image policy in force for publication.
+
+- **FR-014** Tune character art one species and gender at a time, then equipment silhouettes for weapons, then cities and their landmarks, then character classes. Inspect each group independently before advancing. Recheck earlier groups when combining the learned features in scenes.
 
 ### Key entities
 
@@ -66,10 +69,11 @@ The **source manifest** records what may be used and for which purpose. A **tria
 - **SC-005 · Operations.** In rehearsals of cancellation, budget exhaustion, restart and source withdrawal, every run reaches a recorded disposition. Partial output never serves. Each grant is released only after verified cleanup or held for reconciliation. A known-good profile can serve a checked request again after rollback. All scheduled comparisons report actual counts.
 
 - **SC-006 · Shared D&D lore.** Freeze at least ten fresh paired scene briefs, with at least two cases for each of the five subject categories in FR-012. For each brief, name the required traits, acceptable alternatives and significant contradictions in advance. Independently score each specialist’s *first* response against those same facts. Each specialist must pass at least 9/10 at minimum sample size (90% for larger suites) and at least one case in each category. Include two easily confused places or objects and one explicit homebrew departure. The briefs may count toward SC-001 and SC-002 when all their criteria are met.
+- **SC-007 · Adult figure capability.** The unmodified base and the exact candidate pass the same local, independently reviewed suite of at least four lawful adult figure studies spanning male and female anatomy, different builds and viewpoints. Adults are synthetic. Keep this evidence outside fitting and bind the aggregate to the base, candidate and serving profile.
 
 ## Assumptions and scope
 
-Spec 014 retains its diagram milestone. Spec 015 can be prepared on its own branch from the 013 workspace. Work covers local post-training of existing models. Game rules and mechanics are outside both corpora and all scoring: no edition comparisons, dice, stat blocks, encounter math, character-build validation or adjudication tasks. Foundation pretraining, public training services, cloud benchmark calls, per-user fine-tuning and collecting ordinary chats or uploads as training data are outside this milestone. The first art MVP and the DM pilot can proceed independently once their own data and capacity are ready.
+Spec 014 retains its diagram milestone. Spec 015 can be prepared on its own branch from the 013 workspace. Work covers local post-training of existing models. Game rules and mechanics are outside both corpora and all scoring: no edition comparisons, dice, stat blocks, encounter math, character-build validation or adjudication tasks. Foundation pretraining, public training services, per-user fine-tuning and collecting ordinary chats or uploads as training data are outside this milestone. The owner authorized 24 original, clothed D&D scenes from the OpenAI API for private visual comparison. All fitting, adult anatomy studies and other benchmark calls stay local. The first art MVP and the DM pilot can proceed independently once their own data and capacity are ready.
 
 ## Clarifications
 
@@ -78,3 +82,5 @@ Spec 014 retains its diagram milestone. Spec 015 can be prepared on its own bran
 - The known 012 evidence is a development baseline. Selecting 24 preferred scenes took 43 renders. First attempts passed 4 of 8 fresh prompts. The prior single-photo review identified 5 of 12 people and judged none of the portraits close. Use new review cases. [012 release record](../012-campaign-art/tasks.md#release-disposition-and-blind-portrait-review)
 - The owner clarified that both specialists cover D&D lore and setting fidelity. The earlier edition selection is superseded. Neither track spends training or evaluation effort on tabletop rules.
 - The DM quality thresholds and additional 90% close-resemblance floor are planning choices. At the minimum portrait sample size, eleven portraits must look close independently of the recognition score.
+- The owner requested the same 24 D&D prompts on OpenAI and the local artist, with each OpenAI image visually reviewed. Compare the broad treatment of the scene and the requested details across models. Development comparisons guide iteration and fresh sealed cases determine release.
+- Compare one shared scene adapter with a weapon-focused adapter. Test the unchanged base, each adapter alone and the two together on matched cases. Evaluate medieval and explicit steampunk separately.

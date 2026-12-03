@@ -13,6 +13,7 @@ from .pair_trial import PAIR_ONLY, digest, paired_rdma, transport_observation
 
 LARGE_ALIAS = "large-moe"
 RESEARCH_ALIAS = "deep-research"
+NARRATOR_ALIAS = "narrator"
 RESEARCH_DEFAULT_THINKING = "high"
 RESEARCH_FLOOR = 32 * 1024**3
 LARGE_DEADLINE = 900
@@ -98,6 +99,9 @@ class Profile:
         large = alias == LARGE_ALIAS
         research = alias == RESEARCH_ALIAS
         paired = large or alias == "paired-coding"
+        if alias == NARRATOR_ALIAS:
+            fields.add("adapter")
+            digests.add("adapter")
         if paired:
             fields.add("devices")
         if large:
@@ -111,7 +115,7 @@ class Profile:
                 raise Rejected("invalid_profile")
         host_classes = {"general-chat": "m4-pro-mini", "coding": "m3-ultra-studio",
                         "paired-coding": "m3-ultra-pair", LARGE_ALIAS: "m3-ultra-pair",
-                        RESEARCH_ALIAS: "m3-ultra-studio"}
+                        RESEARCH_ALIAS: "m3-ultra-studio", NARRATOR_ALIAS: "m3-ultra-studio"}
         if not isinstance(alias, str) or alias not in host_classes or (
                 host_classes[alias] != document["host_class"]):
             raise Rejected("invalid_profile")
@@ -626,7 +630,7 @@ class Catalog:
             raise Rejected("invalid_evidence")
         manifest = profile.document()
         slot = evidence["slot"]
-        if manifest["alias"] in ("paired-coding", LARGE_ALIAS):
+        if manifest["alias"] in ("paired-coding", LARGE_ALIAS, NARRATOR_ALIAS):
             raise Rejected("requires_joint_evidence", 409)
         eligible = ("fios-core",) if manifest["alias"] == "general-chat" else EXECUTORS[1:]
         if slot not in eligible:

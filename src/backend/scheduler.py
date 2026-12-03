@@ -5,11 +5,12 @@ import os
 from pathlib import Path
 import secrets
 
+from . import post_training
 from .enrollment import Rejected, STUDIOS
 from .code_service import RESOURCE as SANDBOX, RESOURCES as PROJECT_CODE, REVIEW_RESOURCE
 from .inventory import active_artifact, read_node, read_services, valid_service_report
 from .job_ledger import ACTIVE, PROFILES, RESIDENT, encoded, identifier, integer, usage_counts
-from .model_catalog import RESEARCH_ALIAS, RESEARCH_FLOOR
+from .model_catalog import NARRATOR_ALIAS, RESEARCH_ALIAS, RESEARCH_FLOOR
 from .moe_measurements import rank_phases
 from .moe_review import TrialReview
 from .operations import Operations
@@ -49,6 +50,7 @@ class Scheduler:
         self.art_media = None
         self.art_references = None
         self.art_qualification = None
+        self.specialists = None
         self.local_session = None
         self.clock = enrollment.clock
         initial_wall, initial_elapsed = enrollment.wall(), self.clock()
@@ -262,7 +264,17 @@ class Scheduler:
         art = data.get("art_revision")
         if art is not None and slot not in STUDIOS:
             raise Rejected("invalid")
-        self.capacity[slot] = dict(art_revision=digest(art) if art is not None else None,
+        narrator = data.get("narrator_revision")
+        specialist_art = data.get("specialist_art_revision")
+        if slot not in STUDIOS and (narrator is not None or specialist_art is not None):
+            raise Rejected("invalid")
+        training = data.get("training_revision")
+        if training is not None and (slot not in STUDIOS or pressure not in ("normal", "warning", "critical")):
+            raise Rejected("invalid")
+        self.capacity[slot] = dict(narrator_revision=digest(narrator) if narrator is not None else None,
+                                   specialist_art_revision=digest(specialist_art) if specialist_art is not None else None,
+                                   training_revision=digest(training) if training is not None else None,
+                                   art_revision=digest(art) if art is not None else None,
                                    sandbox_revision=digest(sandbox) if sandbox is not None else None,
                                    review_revision=digest(review) if review is not None else None,
                                    sandbox_ready=sandbox_ready, session=session, sequence=seq, available=available,
@@ -315,6 +327,17 @@ class Scheduler:
         # Research answers are private child results. Use the dedicated route for both directions.
         if (intent["alias"] == RESEARCH_ALIAS) != ("research_run" in intent):
             return None
+        if intent["alias"] == NARRATOR_ALIAS:
+            from .project_modes import DM_MODES
+
+            if (not self.specialists or intent.get("mode") not in DM_MODES or not intent.get("project")
+                    or not intent.get("narrator_slot")):
+                return None
+            profile = self.specialists.narrator(db, slot=intent["narrator_slot"], sequence=intent.get("qualification"))
+            if (profile and profile["revision"] == intent["profile"] and profile["output"] == intent["tokens"]
+                    and profile["preset"] == intent.get("preset")):
+                return profile
+            return None
         profile = (self.catalog.rehearsal_profile(db) if "rehearsal" in intent
                    else self.catalog.active(db, intent["alias"]))
         if "rehearsal" in intent and profile and profile["rehearsal"] != intent["rehearsal"]:
@@ -344,6 +367,19 @@ class Scheduler:
             held.update(self.operations.draining(db))
             if self.operations_directory:
                 held.update(slot for slot in ("fios-core", *STUDIOS) if not self.admission_capacity(slot))
+        if intent["resource_class"] == post_training.RESOURCE:
+            slot = intent["slot"]
+            peer = next(node for node in STUDIOS if node != slot)
+            peer_capacity = self.admission_capacity(peer)
+            paired_training = db.execute("""
+                SELECT 1 FROM holds h JOIN jobs j ON j.id=h.job WHERE h.slot=?
+                AND json_extract(j.intent,'$.resource_class')=?
+            """, (peer, post_training.RESOURCE)).fetchone()
+            if (slot in held or intent["incarnation"] != self.jobs.incarnation(db)
+                    or not peer_capacity or peer_capacity["pressure"] not in (None, "normal")
+                    or paired_training or (self.operations and peer in self.operations.draining(db))):
+                return []
+            return [slot] if post_training.fits(intent, slot, self.admission_capacity(slot)) else []
         if intent["resource_class"] == ART:
             slot = intent["art"]["slot"]
             return [slot] if self.art_service and slot not in held and self.art_service.fit(
@@ -364,7 +400,9 @@ class Scheduler:
                 if (slot not in held and cap and cap["pressure"] == "normal" and cap["available"] >= peak
                         and (profile["alias"] != RESEARCH_ALIAS or self.research_fit(cap, profile, slot))
                         and (profile.get("placement") != PAIR_ONLY or cap["large_revision"] == profile["revision"])
-                        and ("devices" in profile or cap["single_capable"] or profile["alias"] == RESEARCH_ALIAS)):
+                        and (profile["alias"] != NARRATOR_ALIAS or cap["narrator_revision"] == profile["revision"])
+                        and ("devices" in profile or cap["single_capable"]
+                             or profile["alias"] in (RESEARCH_ALIAS, NARRATOR_ALIAS))):
                     fit.append((cap["revision"] != profile["revision"], slot))
             if "devices" in profile:
                 return list(STUDIOS) if (len(fit) == len(STUDIOS)
@@ -694,6 +732,8 @@ class Scheduler:
                                        staged_artifact=authority.get("probe_digest", authority["artifact"]))
                 if "review" in approved:
                     result["trial"]["review"] = approved["review"]
+        if intent["resource_class"] == post_training.RESOURCE:
+            result["training"] = {"headroom": intent["headroom"], "seconds": intent["deadline"]}
         if intent["resource_class"] == ART:
             result["campaign_art"] = True
         if intent["resource_class"] == SANDBOX:
@@ -705,6 +745,8 @@ class Scheduler:
             if "thinking" in intent:
                 result["thinking"] = intent["thinking"]
             project_work = "qualification" in intent
+            if profile and profile["alias"] == NARRATOR_ALIAS:
+                result["narrator"] = True
             if project_work or intent.get("web_search"):
                 result["project_context"] = True
             if intent.get("web_search"):
@@ -833,6 +875,14 @@ class Scheduler:
         if row is None or row["generation"] != generation:
             raise Rejected("fenced", 409)
         intent = json.loads(row["intent"])
+        training = intent["resource_class"] == post_training.RESOURCE
+        if training and (intent["incarnation"] != self.jobs.incarnation(db)
+                         or not post_training.fits(intent, slot, self.admission_capacity(slot))):
+            raise Rejected("training_unavailable", 409)
+        evidence = {"training_candidate", "training_base", "training_lineage"}
+        if evidence & data.keys() and (not training or operation != "finish" or data["result"] != "ok"
+                or not all(post_training.valid_digest(data.get(key)) for key in evidence)):
+            raise Rejected("invalid_training_candidate")
         profile = None
         if intent["resource_class"] == "inference":
             profile = self.inference_profile(db, intent)
@@ -880,6 +930,10 @@ class Scheduler:
             counts = usage_counts(data.get("usage", {}), intent["tokens"], input_limit=input_limit)
             settlement = dict(session=session, grant=grant, epoch=self.epoch,
                               result=data["result"], usage=counts)
+            if training and data["result"] == "ok":
+                if not evidence <= data.keys():
+                    raise Rejected("invalid_training_candidate")
+                settlement.update({key: data[key] for key in evidence})
             if "resident" in data:
                 if (data["result"] != "ok" or not profile or paired or trial
                         or data["resident"] != profile["revision"]):
@@ -954,6 +1008,8 @@ class Scheduler:
             if (profile and profile["alias"] == RESEARCH_ALIAS
                     and not self.research_fit(capacity, profile, slot, preparing=operation == "ready")):
                 raise Rejected("stale_capacity", 409)
+            if profile and profile["alias"] == NARRATOR_ALIAS and capacity["narrator_revision"] != profile["revision"]:
+                raise Rejected("stale_capacity", 409)
             if profile and operation == "ready" and capacity["available"] < profile["peaks"][slot]:
                 raise Rejected("stale_capacity", 409)
         if operation == "ready":
@@ -995,9 +1051,9 @@ class Scheduler:
                     raise Rejected("unpublished", 409)
             receipts[slot] = settlement
             db.execute("UPDATE jobs SET receipts=? WHERE id=?", (encoded(receipts), job))
-            if self.operations and not trial and row["reporter"] == slot:
+            if self.operations and not training and not trial and row["reporter"] == slot:
                 self.operations.record_usage(db, row, settlement["usage"])
-            if not trial and not paired and row["reporter"] == slot:
+            if not training and not trial and not paired and row["reporter"] == slot:
                 db.execute("UPDATE jobs SET usage=? WHERE id=?", (encoded(settlement["usage"]), job))
             if settlement["result"] == "failed":
                 self.stop(db, row, "failed", settlement.get("failure", "worker_failed"))
@@ -1005,6 +1061,8 @@ class Scheduler:
                 self.stop(db, row, "denied", "publication_withheld")
             elif (paired and len(receipts) == 2) or (trial and len(receipts) == len(trial["budgets"])):
                 self.complete_pair_work(db, row, receipts, trial=bool(trial))
+            elif training:
+                self.stop(db, row, "succeeded", "training_completed")
             elif not trial and not paired and len(receipts) == (1 if profile else PROFILES[intent["profile"]]):
                 self.jobs.transition(db, job, "succeeded", "completed")
                 if profile:

@@ -3,7 +3,7 @@ SPECIFY ?= .venv/bin/specify
 export NODE ?= fios-core
 PREVIEW_AGENT := local.fios.preview-telemetry
 
-.PHONY: check test workspace-test campaign-art-test campaign-art-acceptance campaign-art-preview-acceptance code-review-test code-review-acceptance research-test research-acceptance search-test search-acceptance projects-test operations-test operations-acceptance enrollment-test enrollment-acceptance scheduling-test scheduling-acceptance chat-test chat-acceptance pair-test pair-acceptance moe-test moe-acceptance spec-tools spec-check sample agent dashboard dashboard-stop
+.PHONY: check test workspace-test post-training-test campaign-art-test campaign-art-acceptance campaign-art-preview-acceptance code-review-test code-review-acceptance research-test research-acceptance search-test search-acceptance projects-test operations-test operations-acceptance enrollment-test enrollment-acceptance scheduling-test scheduling-acceptance chat-test chat-acceptance pair-test pair-acceptance moe-test moe-acceptance spec-tools spec-check sample agent dashboard dashboard-stop
 check: spec-check test
 	docker compose config --quiet
 
@@ -46,6 +46,9 @@ search-acceptance:
 workspace-test:
 	$(PYTHON) -c "from playwright.sync_api import sync_playwright"
 	PYTHONPATH=src:tests $(PYTHON) -B -m unittest test_workspace_scenarios -v
+
+post-training-test:
+	PYTHONPATH=src:tests $(PYTHON) -B -m unittest test_post_training test_art_iteration -v
 
 projects-test:
 	PYTHONPATH=src $(PYTHON) -B -m unittest discover -s tests -p "test_project*.py" -v

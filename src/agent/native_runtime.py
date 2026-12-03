@@ -14,7 +14,7 @@ import time
 
 from backend.enrollment import Rejected, private_path
 from backend.job_ledger import encoded
-from backend.model_catalog import Profile, RESEARCH_ALIAS, RESEARCH_DEFAULT_THINKING, thinking_settings
+from backend.model_catalog import NARRATOR_ALIAS, Profile, RESEARCH_ALIAS, RESEARCH_DEFAULT_THINKING, thinking_settings
 from .publication_prompt import prompt_digest
 from .inference import generate_text
 
@@ -63,6 +63,14 @@ def deployment_stamp(engine, model):
         raw = path.stat() if path == engine else path.lstat()
         signature.append((str(path), raw.st_ino, raw.st_size, raw.st_mtime_ns, raw.st_ctime_ns))
     return signature
+
+
+def adapter_stamp(path):
+    result = []
+    for member in sorted(path.iterdir()):
+        state = member.lstat()
+        result.append((member.name, state.st_ino, state.st_size, state.st_mtime_ns, state.st_ctime_ns))
+    return result
 
 
 def verify_environment(engine, manifest, entry, executable_digest, *, paired=False, large=False, research=False):
@@ -122,7 +130,8 @@ class NativeRuntime:
         fields = {"revision", "model", "engine", "executable_sha256", "entry", "port"}
         hashed = fields | {"model_files"}
         if purpose == "inference":
-            supported = (hashed | {"environment_manifest", "profile"},)
+            options = hashed | {"environment_manifest", "profile"}
+            supported = (options, options | {"adapter"})
         elif purpose == "policy":
             supported = (hashed | {"environment_manifest"},)
         else:
@@ -154,6 +163,8 @@ class NativeRuntime:
         self.enable_thinking = False
         self.limits = None
         self.verified_deployment = None
+        self.adapter = None
+        self.adapter_stamp = None
         if purpose:
             profile = Profile.parse(config["profile"]) if purpose == "inference" else None
             document = self.profile_document = profile.document() if profile else None
@@ -161,6 +172,18 @@ class NativeRuntime:
             artifact = self.staged_artifact = manifest_digest(config["model_files"])
             large = document is not None and document.get("alias") == "large-moe"
             research = document is not None and document.get("alias") == RESEARCH_ALIAS
+            narrator = document is not None and document.get("alias") == NARRATOR_ALIAS
+            if narrator != ("adapter" in config) or (narrator and entry != "mlx_lm.server"):
+                raise ValueError("Narrator requires a pinned MLX-LM adapter")
+            self.no_thinking = narrator
+            if narrator:
+                from .post_training import identity, verify_candidate
+
+                self.adapter = Path(config["adapter"])
+                if (not self.adapter.is_absolute()
+                        or verify_candidate(self.adapter, "narrator", identity(self.model)) != document["adapter"]):
+                    raise ValueError("Narrator adapter does not match its serving profile")
+                self.adapter_stamp = adapter_stamp(self.adapter)
             budgeted = document and document["settings"].get("thinking_budgets")
             if research and not budgeted and entry != "mlx_lm.server":
                 raise ValueError("Research requires the qualified MLX-LM reasoning server")
@@ -172,6 +195,10 @@ class NativeRuntime:
                 raise ValueError("Large-model directory contains an unreviewed file")
             environment = verify_environment(self.engine, config["environment_manifest"], entry,
                                              config["executable_sha256"], paired=paired, large=large, research=research)
+            if narrator:
+                environment = manifest_digest({"environment": environment, "narrator": {
+                    name: digest_file(Path(__file__).with_name(name))
+                    for name in ("native_runtime.py", "resident_mlx.py", "post_training_preview.py", "inference_worker.py")}})
             if purpose == "policy":
                 identity = {"artifact": artifact, "engine": environment, "prompt": prompt_digest("framed"),
                             "worker": digest_file(Path(__file__).with_name("policy_worker.py"))}
@@ -224,7 +251,8 @@ class NativeRuntime:
             "tokenizer=AutoTokenizer.from_pretrained(sys.argv[1],local_files_only=True,"
             "trust_remote_code=False)\n"
             "messages=json.load(sys.stdin)\n"
-            "kwargs={'enable_thinking':True,'reasoning_effort':sys.argv[3]} if len(sys.argv)>3 else {}\n"
+            "kwargs={'enable_thinking':False} if sys.argv[3]=='plain' else {}\n"
+            "if len(sys.argv)>4: kwargs={'enable_thinking':True,'reasoning_effort':sys.argv[4]}\n"
             "while True:\n"
             "    tokens=tokenizer.apply_chat_template(messages,tokenize=True,return_dict=False,"
             "add_generation_prompt=True,**kwargs)\n"
@@ -238,7 +266,8 @@ class NativeRuntime:
         remaining = deadline - self.clock()
         if remaining <= 0:
             raise Rejected("runtime_deadline", 504)
-        arguments = [str(self.engine), "-B", "-c", code, str(self.model), str(limit)]
+        arguments = [str(self.engine), "-B", "-c", code, str(self.model), str(limit),
+                     "plain" if getattr(self, "no_thinking", False) else "default"]
         if reasoning:
             arguments.append(reasoning)
         helper = subprocess.run(arguments,
@@ -326,9 +355,16 @@ else:
     def launch(self):
         self.spawn()
 
-    def spawn(self, entry=None, arguments=(), environment=None, *, capture=False, observers=()):
+    def check_deployment(self):
         if (self.verified_deployment is not None
                 and self.verified_deployment != deployment_stamp(self.engine, self.model)):
+            raise Rejected("profile_changed", 409)
+        if self.adapter is not None and self.adapter_stamp != adapter_stamp(self.adapter):
+            raise Rejected("profile_changed", 409)
+
+    def spawn(self, entry=None, arguments=(), environment=None, *, capture=False, observers=()):
+        self.check_deployment()
+        if self.adapter is not None and entry is None:
             raise Rejected("profile_changed", 409)
         if platform.system() != "Darwin" or platform.machine() != "arm64":
             raise Rejected("native_macos_required", 409)

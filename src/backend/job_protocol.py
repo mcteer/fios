@@ -2,12 +2,14 @@
 
 from contextlib import contextmanager
 import fcntl
+import json
 import os
 from pathlib import Path
 
 from .enrollment import Ledger, Rejected, private_path
 from .job_ledger import JobLedger, identifier, integer
 from .operations import RELEASE_VERBS
+from . import post_training
 
 WORKER_FIELDS = {
     "capacity": {"sequence", "sampled_at", "available_bytes", "resident_revision"},
@@ -28,6 +30,12 @@ OPERATOR_FIELDS = {
     "operations-submit": ("incarnation", "key", "host", "generation", "verb", "revision", "previous", "service"),
     "operations-get": ("operation",),
     "job-context": (),
+    "training-submit": ("incarnation", "trial", "slot", "seconds", "headroom"),
+    "training-status": ("job",),
+    "training-cancel": ("job",),
+    "specialist-status": (),
+    "specialist-decide": ("evidence", "verb", "expected"),
+    "specialist-withdraw-source": ("source",),
     "job-submit": ("incarnation", "key", "profile", "tokens", "deadline"),
     "job-get": ("job",),
     "job-list": ("cursor",),
@@ -91,7 +99,7 @@ def cli(sub):
                 parser.add_argument("job")
             else:
                 parser.add_argument(f"--{field}", required=True,
-                                    type=int if field in ("tokens", "deadline", "approval", "generation") else str)
+                                    type=int if field in ("tokens", "deadline", "approval", "generation", "seconds", "headroom", "expected") else str)
 
 
 def operations_report(scheduler, data):
@@ -138,6 +146,12 @@ def operator(scheduler, action, data):
         if action == "operations-get":
             return scheduler.operations.lookup("admin", data["operation"])
         return scheduler.operate("admin", OWNER, {key: data[key] for key in fields if key in data})
+    if action.startswith("specialist-"):
+        if scheduler.specialists is None:
+            raise Rejected("specialist_unavailable", 503)
+        result = scheduler.specialists.operator(action, data)
+        scheduler.sweep()
+        return result
     scheduler.sweep()
     jobs = scheduler.jobs
     if action == "large-review-page":
@@ -154,7 +168,20 @@ def operator(scheduler, action, data):
     if action == "job-list":
         # A page of full job views fits within the existing Unix response bound.
         return {"jobs": scheduler.describe(OWNER, after=integer(data.get("cursor", 0), 0, 2**63 - 1))}
+    if action == "training-submit":
+        return {"job": post_training.submit(scheduler, data)}
     job = identifier(data["job"])
+    if action == "training-status":
+        with jobs.transaction(write=False) as db:
+            row = jobs.owned(db, post_training.OWNER, job)
+            result = jobs.view(db, row)
+            result["candidates"] = {slot: receipt["training_candidate"]
+                                    for slot, receipt in json.loads(row["receipts"]).items()
+                                    if (row["state"] == "succeeded" and "training_candidate" in receipt
+                                        and result["intent"].get("incarnation") == jobs.incarnation(db))}
+        return {"job": result}
+    if action == "training-cancel":
+        return {"job": scheduler.cancel(post_training.OWNER, job)}
     if action == "pair-trial-inspect":
         return {"job": scheduler.describe(TRIAL_OWNER, job=job, diagnostics=True)[0]}
     if action == "pair-trial-cancel":
@@ -191,6 +218,12 @@ def worker_operation(scheduler, operation, node, data, *, local_peer=False):
         required.update(("sandbox_revision", "sandbox_ready"))
     if operation == "capacity" and not local_peer and "review_revision" in data:
         required.add("review_revision")
+    if operation == "capacity" and not local_peer:
+        required.update(data.keys() & {"narrator_revision", "specialist_art_revision"})
+    if operation == "capacity" and not local_peer and "training_revision" in data:
+        required.update(("training_revision", "pressure"))
+        if "single_capable" in data:
+            required.add("single_capable")
     if operation == "capacity" and not local_peer and "art_revision" in data:
         required.add("art_revision")
     version = data.get("version")
@@ -208,7 +241,7 @@ def worker_operation(scheduler, operation, node, data, *, local_peer=False):
     if operation == "services":
         fields = fields - {"receipt", "release_receipt"}
     if operation == "finish":
-        fields -= {"resident"}
+        fields -= {"resident", "training_candidate", "training_base", "training_lineage"}
         fields = fields - ({"usage", "transport_evidence", "trial_measurement", "failure"} if pair_capable else {"usage", "failure"})
         if large_capable:
             fields -= {"phase_observation", "review_output"}

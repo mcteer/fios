@@ -2,10 +2,99 @@ import json
 from pathlib import Path
 import unittest
 
-from agent.campaign_art import options, prepare_brief
+from agent.campaign_art import dnd_scene, options, prepare_brief
 
 
 class ArtProfileTests(unittest.TestCase):
+    def test_fantasy_style_varies_detail_with_subject_and_distance(self):
+        scene = prepare_brief("campaign", "fantasy", "1:1", "A full-length traveler.", [])["brief"]
+        portrait = prepare_brief("campaign", "fantasy", "1:1", "A close-up portrait of an orc.", [])["brief"]
+        self.assertIn("broader broken brushwork", scene)
+        self.assertIn("visible bristle strokes", scene)
+        self.assertIn("small broken pigment highlights", scene)
+        self.assertIn("progressively softer distant forms", scene)
+        self.assertIn("distinct buildings and landmarks readable in the middle distance", scene)
+        self.assertIn("layered warm and cool tones", scene)
+        self.assertIn("scenes with architecture", scene)
+        self.assertIn("Reserve the strongest atmospheric haze for the far distance", scene)
+        self.assertIn("eyes and mouth crisp", portrait)
+        self.assertIn("broader visible brushwork", portrait)
+
+    def test_full_body_half_orc_prompt_keeps_orc_facial_anatomy(self):
+        prompt = prepare_brief(
+            "campaign", "fantasy", "1:1", "A full-length half-orc traveler with a quarterstaff.", []
+        )["brief"]
+        for cue in ("prominent orc brow", "wide cheekbones", "broad squared lower jaw",
+                    "olive-gray undertone", "in front of each base"):
+            self.assertIn(cue, prompt)
+
+    def test_orc_portraits_lead_with_complexion_and_keep_the_skin_under_the_tusks_continuous(self):
+        for species in ("orc", "half-orc"):
+            scene = f"A chest-up portrait of a {species} wearing a blue scarf."
+            result = prepare_brief("campaign", "fantasy", "1:1", scene, [])
+            prompt = result["brief"]
+            self.assertIn("slate-gray", result["subjects"][0]["palette"])
+            self.assertLess(prompt.index("slate-gray"), prompt.index("lower tusks"))
+            self.assertIn("unbroken skin", prompt)
+            personal = dict(name="Ash", species=species, lineage="", palette="deep moss-green")
+            overridden = prepare_brief("campaign", "fantasy", "1:1", scene, [personal])
+            self.assertIn("deep moss-green", overridden["brief"])
+            self.assertNotIn("slate-gray", overridden["brief"])
+
+    def test_explicit_face_portrait_uses_visible_species_traits_and_clothing(self):
+        for scene in ("A chest-up portrait of an orc innkeeper.", "A close frontal portrait of an orc painter.",
+                      "An orc on a horse. Three-quarter view of his face."):
+            with self.subTest(scene=scene):
+                result = prepare_brief("campaign", "fantasy", "1:1", scene, [])
+                prompt = result["brief"]
+                self.assertIn("lower lip", prompt)
+                self.assertIn("collar", prompt)
+                self.assertNotIn("rib cage over the pelvis", prompt)
+                self.assertNotIn("Limbs:", prompt)
+                self.assertIn("Limbs:", result["subjects"][0]["anatomy"])
+        for scene in ("A full-length portrait of an orc.", "A close-up of an orc's hands.",
+                      "An orc holds a close-up portrait on paper. Show him from head to toe."):
+            with self.subTest(scene=scene):
+                self.assertIn("Limbs:", prepare_brief("campaign", "fantasy", "1:1", scene, [])["brief"])
+        explicit = [{"name": "Mara", "species": "half-orc", "lineage": "",
+                     "palette": "warm aubergine", "appearance": "a silver eyebrow ring"}]
+        prompt = prepare_brief("campaign", "realistic", "1:1", "Head-and-shoulders portrait.", explicit,
+                               setting="steampunk")["brief"]
+        for cue in ("warm aubergine", "silver eyebrow ring", "steampunk", "lower lip"):
+            self.assertIn(cue, prompt.lower())
+        portrait = prepare_brief("campaign", "fantasy", "1:1", "Head-and-shoulders portrait.",
+                                 [dict(explicit[0], figure="adult-female", build="athletic")])
+        self.assertIn("Adult female", portrait["brief"])
+        self.assertIn("athletic", portrait["brief"])
+        self.assertNotIn("Limbs:", portrait["brief"])
+
+    def test_standalone_art_routes_recognizable_dnd_requests(self):
+        self.assertTrue(dnd_scene("An Orc in armor"))
+        self.assertTrue(dnd_scene("A Shadar‑kai with a greataxe"))
+        self.assertTrue(dnd_scene("An empty street in Waterdeep"))
+        self.assertTrue(dnd_scene("A dwarf holding a warhammer at the foundry"))
+        self.assertTrue(dnd_scene("A gnome in chainmail"))
+        self.assertFalse(dnd_scene("A gnome with a sigil on a garden pot"))
+        self.assertFalse(dnd_scene("A medieval crossbow in a display cabinet"))
+        self.assertFalse(dnd_scene("A winter forest and a red fox"))
+
+    def test_steampunk_is_opt_in_from_plain_english(self):
+        def prepare(text, **options):
+            return prepare_brief("campaign", "fantasy", "1:1", text, [], **options)
+
+        requested = prepare("A steampunk dwarf in half plate holding a light crossbow in Sharn.")
+        self.assertEqual(requested["setting"], "steampunk")
+        self.assertIn("riveted metal", requested["brief"])
+        self.assertIn("fictional steampunk weapon", requested["brief"])
+        self.assertIn("transverse bow across the front", requested["brief"])
+        self.assertIn("cast-iron", requested["brief"])
+        self.assertNotIn("Medieval fantasy setting", requested["brief"])
+        self.assertEqual(prepare("An artisan repairing a clockwork toy.")["setting"], "medieval")
+        self.assertEqual(prepare("A medieval smith without steampunk details.")["setting"], "medieval")
+        self.assertEqual(prepare("A medieval market, not a steam-punk city.")["setting"], "medieval")
+        self.assertEqual(prepare("A steam‑punk illustration of Waterdeep.")["setting"], "steampunk")
+        self.assertEqual(prepare("A steampunk portrait.", setting="medieval")["setting"], "medieval")
+
     def test_edition_rosters_and_supplements(self):
         common = {'dragonborn', 'dwarf', 'elf', 'gnome', 'halfling', 'human', 'tiefling'}
         for edition, extras in [('5.1', {'half-elf', 'half-orc'}), ('5.2.1', {'goliath', 'orc'})]:
@@ -75,8 +164,8 @@ class ArtProfileTests(unittest.TestCase):
                     self.assertIn(f'{region}:', result['brief'])
         result = prepare_brief('campaign', 'fantasy', '4:3', 'A halfling boy reading',
                                [subject for subject in subjects if subject['species'] == 'halfling'])
-        for cue in ('moderate head size', 'distinct short point', 'short legs', 'human-sized furniture', 'brushwork',
-                    'child-sized proportions with smooth bare skin', 'modestly elongated forefoot', 'normal heel and moderate width',
+        for cue in ('moderate head size', 'rounded upper rim', 'short legs', 'human-sized furniture', 'brushwork',
+                    'shins and ankles have smooth bare skin', 'modestly elongated forefoot', 'normal heel and moderate width',
                     'foot hair on the tops of the feet, below the ankles', 'heel to toe from the side'):
             self.assertIn(cue, result['brief'].lower())
         self.assertNotIn('leather shoes', result['brief'])
@@ -95,7 +184,8 @@ class ArtProfileTests(unittest.TestCase):
                  "The city of Ravenloft is in the background.")
         result = prepare_brief("campaign", "fantasy", "1:1", scene, [])
         self.assertEqual([person["species"] for person in result["subjects"]], ["shadar-kai"])
-        self.assertIn("holding a great double axe, cradled horizontally in both hands", result["brief"])
+        self.assertIn("holding a greataxe with one broad axehead, cradled horizontally in both hands", result["brief"])
+        self.assertIn("rounded metal end cap", result["brief"])
         self.assertIn("Deep scallops", result["brief"])
         self.assertNotIn("Village of Barovia", result["brief"])
         self.assertIn("Gothic", result["brief"])
@@ -124,6 +214,27 @@ class ArtProfileTests(unittest.TestCase):
         self.assertNotIn("Setting cue", ordinary["brief"])
         extraplanar = prepare_brief("campaign", "fantasy", "1:1", "A street in Sigil.", [])
         self.assertIn("upside-down city roofs", extraplanar["brief"])
+        self.assertIn("districts across the open central void", extraplanar["brief"])
+        self.assertIn("separate silhouettes", extraplanar["brief"])
+
+    def test_orc_profile_tusk_visibility_follows_the_view(self):
+        for species in ("orc", "half-orc"):
+            with self.subTest(species=species):
+                scene = f"A full-length side profile of an {species} woman in Sigil."
+                result = prepare_brief("campaign", "fantasy", "1:1", scene, [])
+                self.assertTrue(result["brief"].startswith(scene))
+                anatomy = result["subjects"][0]["anatomy"]
+                self.assertIn("one continuous near tusk", anatomy)
+                self.assertIn("hide the far tusk", anatomy)
+
+    def test_dragonborn_muzzle_is_compact_and_deep(self):
+        scene = "A full-length dragonborn woman with a trident in Port Nyanzaru."
+        result = prepare_brief("campaign", "fantasy", "1:1", scene, [])
+        anatomy = result["subjects"][0]["anatomy"]
+        self.assertIn("compact draconic muzzle", anatomy)
+        self.assertIn("blunt tip", anatomy)
+        self.assertIn("hinged toothed jaw", anatomy)
+        self.assertIn("shaded arcades on the stepped hills", result["brief"])
 
     def test_unoccupied_city_views_focus_on_architecture(self):
         view = prepare_brief("campaign", "fantasy", "16:9",
@@ -218,6 +329,70 @@ class ArtProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare_brief('5.2.1', 'fantasy', '16:9', 'Portrait', [], resolution='arbitrary')
 
+    def test_campaign_species_defaults_reach_the_named_character(self):
+        for species in ("gnome", "dwarf", "halfling", "human", "aasimar", "elf", "goliath"):
+            with self.subTest(species=species):
+                result = prepare_brief("campaign", "fantasy", "3:4", f"A {species} potter in Sharn.", [])
+                subject, = result["subjects"]
+                self.assertEqual(subject["species"], species)
+                anatomy = subject["anatomy"].lower().split("head:", 1)[1].split("torso:", 1)[0]
+                if species == "halfling":
+                    self.assertIn("mostly rounded upper rim ending in a subtle point", anatomy)
+                    self.assertIn("keep the ear short", anatomy)
+                elif species in {"dwarf", "human", "aasimar"}:
+                    self.assertIn("rounded", anatomy)
+                    self.assertNotIn("point", anatomy)
+                    self.assertNotIn("taper", anatomy)
+                elif species == "gnome":
+                    self.assertIn("pointed ears", anatomy)
+                elif species == "elf":
+                    self.assertIn("tapering upward", anatomy)
+                else:
+                    self.assertIn("slate-gray", subject["palette"])
+                    self.assertIn("charcoal", subject["palette"])
+                self.assertIn(subject["palette"], result["brief"])
+
+    def test_adult_halfling_prompt_uses_age_appropriate_landmarks(self):
+        result = prepare_brief("campaign", "fantasy", "1:1", "A halfling woman at a market.", [])
+        self.assertNotIn("child", result["brief"].lower())
+        self.assertIn("proportioned to the person's age", result["subjects"][0]["anatomy"])
+
+    def test_small_species_ear_profiles_stay_with_each_character(self):
+        for edition, lineage in (("5.1", "rock-gnome"), ("5.2.1", "rock-gnome"), ("5.2.1", "forest-gnome")):
+            subjects = [dict(name=name, species=species, lineage=family, palette="")
+                        for name, species, family in (("Tal", "gnome", lineage), ("Bea", "halfling", ""),
+                                                      ("Ren", "dwarf", ""))]
+            with self.subTest(edition=edition, lineage=lineage):
+                result = prepare_brief(edition, "realistic", "4:3", "Three friends share a meal.", subjects)
+                for subject in result["subjects"]:
+                    head = subject["anatomy"].lower().split("head:", 1)[1].split("torso:", 1)[0]
+                    if subject["name"] == "Tal":
+                        self.assertIn("pointed ears", head)
+                    elif subject["name"] == "Bea":
+                        self.assertIn("mostly rounded upper rim ending in a subtle point", head)
+                    else:
+                        self.assertIn("rounded", head)
+                        self.assertNotIn("point", head)
+
+    def test_goliath_default_build_and_ear_shape_reach_the_brief(self):
+        for scene in ("A Goliath woman at a forge.", "A Goliath man in a workshop."):
+            prompt = prepare_brief("campaign", "fantasy", "1:1", scene, [])["brief"]
+            self.assertIn("small rounded human-shaped ears", prompt)
+            self.assertIn("Fuller deltoids", prompt)
+            self.assertIn("Default unless the brief specifies another build", prompt)
+        portrait = prepare_brief("campaign", "fantasy", "1:1", "A chest-up portrait of a Goliath.", [])
+        self.assertIn("small rounded human-shaped ears", portrait["brief"])
+        self.assertNotIn("Fuller deltoids", portrait["brief"])
+
+    def test_goliath_family_and_individual_palette_override_campaign_default(self):
+        for lineage, palette, expected in [("fire", "", "red hair"),
+                                          ("fire", "Deep umber skin and silver hair.", "Deep umber")]:
+            subject = dict(name="Lira", species="goliath", lineage=lineage, palette=palette)
+            result = prepare_brief("campaign", "fantasy", "3:4", "A smith in a market", [subject])
+            self.assertIn(expected, result["brief"])
+            self.assertNotIn("charcoal", result["brief"].lower())
+            self.assertNotIn("slate-gray", result["brief"])
+
     def test_orc_and_half_orc_tusks_have_visible_shape_and_attachment(self):
         for species in ('orc', 'half-orc'):
             with self.subTest(species=species):
@@ -226,10 +401,8 @@ class ArtProfileTests(unittest.TestCase):
                 anatomy = brief['subjects'][0]['anatomy'].lower()
                 for cue in ('tusks', 'lower jaw', 'lower lip', 'worn', 'light'):
                     self.assertIn(cue, anatomy)
-                self.assertNotIn('inside the opening between the lips', anatomy)
-                if species == 'half-orc':
-                    self.assertIn('mouth corners curve', anatomy)
-                    self.assertIn('hiding its bottom edge', anatomy)
+                for cue in ('inside the mouth', 'in front of each base', 'upper lip'):
+                    self.assertIn(cue, anatomy)
 
     def test_flail_is_resolved_from_a_conjugated_verb(self):
         brief = prepare_brief("campaign", "fantasy", "3:4", "An orc woman carries a flail.", [])

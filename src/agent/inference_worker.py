@@ -14,7 +14,9 @@ class InferenceWorker:
     """The transport supplies identity. The host runtime owns its process state."""
 
     def __init__(self, control, transfer, describe_capacity, runtime, *, paired_runtime=None, research_runtime=None,
-                 sandbox_runtime=None, art_runtime=None, clock=time.monotonic, stopping=lambda: False):
+                 sandbox_runtime=None, art_runtime=None, training_runtime=None, narrator_runtime=None,
+                 specialist_art_runtime=None, clock=time.monotonic,
+                 stopping=lambda: False):
         self.control = control
         self.transfer = transfer
         self.describe_capacity = describe_capacity
@@ -23,6 +25,9 @@ class InferenceWorker:
         self.research_runtime = research_runtime
         self.sandbox_runtime = sandbox_runtime
         self.art_runtime = art_runtime
+        self.training_runtime = training_runtime
+        self.narrator_runtime = narrator_runtime
+        self.specialist_art_runtime = specialist_art_runtime
         self.clock = clock
         self.stopping = stopping
         self.resident = None
@@ -37,10 +42,21 @@ class InferenceWorker:
         data = self.describe_capacity(self.resident)
         if self.art_runtime is not None:
             data = {**data, "art_revision": self.art_runtime.revision}
-        return self.control("capacity", data)
+        if self.training_runtime is not None:
+            data = {**data, "training_revision": self.training_runtime.revision}
+        return self.control("capacity", self.specialist_capacity(data))
+
+    def specialist_capacity(self, data):
+        if self.narrator_runtime is not None:
+            data = {**data, "narrator_revision": self.narrator_runtime.revision}
+        if self.specialist_art_runtime is not None:
+            data = {**data, "specialist_art_revision": self.specialist_art_runtime.revision}
+        return data
 
     def reconcile(self, offer):
-        runtimes = [runtime for runtime in (self.runtime, self.paired_runtime, self.research_runtime, self.art_runtime)
+        runtimes = [runtime for runtime in (self.runtime, self.paired_runtime, self.research_runtime,
+                                            self.art_runtime, self.training_runtime, self.narrator_runtime,
+                                            self.specialist_art_runtime)
                     if runtime is not None]
         for runtime in runtimes:
             runtime.stop()
@@ -56,7 +72,9 @@ class InferenceWorker:
         sample = self.describe_capacity(None)
         if self.art_runtime is not None:
             sample = {**sample, "art_revision": self.art_runtime.revision}
-        self.control("capacity", sample)
+        if self.training_runtime is not None:
+            sample = {**sample, "training_revision": self.training_runtime.revision}
+        self.control("capacity", self.specialist_capacity(sample))
         self.control("cleaned", {"challenge": offer["challenge"], "sequence": sample["sequence"],
                                  "disposition": "sandbox_quiescent"
                                  if offer.get("sandbox_cleanup") else "quiescent"})
@@ -82,16 +100,19 @@ class InferenceWorker:
             grant = {key: offer[key] for key in ("epoch", "job", "generation", "grant")}
             if self.retained_runtime is not None and (
                     offer["profile"] != self.resident or "pair" in offer or "trial" in offer
-                    or "campaign_art" in offer or "sandbox" in offer or "defensive_review" in offer):
+                    or "training" in offer or "campaign_art" in offer or "sandbox" in offer or "defensive_review" in offer):
                 self.retained_runtime.stop()
                 if not self.retained_runtime.quiescent():
                     raise Rejected("cleanup_required", 409)
                 self.retained_runtime = None
                 self.resident = None
                 self.report()
-            if "campaign_art" in offer:
-                if (self.art_runtime is None or self.art_runtime.revision != offer["profile"]
-                        or not self.art_runtime.quiescent()):
+            if "training" in offer:
+                if self.training_runtime is None or not self.training_runtime.eligible(offer):
+                    raise Rejected("training_unavailable", 409)
+            elif "campaign_art" in offer:
+                art_runtime = self.art_execution_runtime(offer)
+                if art_runtime is None or not art_runtime.quiescent():
                     raise Rejected("art_unavailable", 409)
             elif "sandbox" in offer:
                 if (self.sandbox_runtime is None
@@ -126,6 +147,9 @@ class InferenceWorker:
         start = {**offer, "remaining": offer["remaining"] - transit}
         if "job_remaining" in start:
             start["job_remaining"] -= transit
+        if "training" in start:
+            self.execute_training(start, grant)
+            return
         if "campaign_art" in start:
             self.execute_art(start, grant)
             return
@@ -159,6 +183,38 @@ class InferenceWorker:
                 # The next poll and cleanup challenge handle lost sessions.
                 pass
 
+    def execute_training(self, start, grant):
+        runtime = self.training_runtime
+        lease = self.clock() + start["remaining"]
+
+        def current():
+            nonlocal lease
+            now = self.clock()
+            if self.stopping() or now >= lease:
+                raise Rejected("fenced", 409)
+            if lease - now < 6:
+                self.report()
+                renewed = self.control("renew", grant)
+                lease = now + renewed["remaining"]
+                if self.clock() >= lease:
+                    raise Rejected("fenced", 409)
+
+        try:
+            current()
+            candidate = runtime.fit(start, current)
+            current()
+        except (OSError, ValueError, TimeoutError, SubprocessError):
+            runtime.stop()
+            self.control("finish", {**grant, "result": "failed"})
+            return
+        self.control("finish", {**grant, "result": "ok", "training_candidate": candidate,
+                                "training_base": runtime.document["base"],
+                                "training_lineage": runtime.lineage})
+
+    def art_execution_runtime(self, offer):
+        return next((runtime for runtime in (self.art_runtime, self.specialist_art_runtime)
+                     if runtime is not None and runtime.revision == offer["profile"]), None)
+
     def execute_art(self, offer, grant):
         from hashlib import sha256
         from threading import Event
@@ -167,7 +223,7 @@ class InferenceWorker:
         from backend.art_transfer import WIRE_CHUNK
         from .art_workflow import ArtWithheld, checked_art, checked_character_reference, checked_composition
 
-        runtime = self.art_runtime
+        runtime = self.art_execution_runtime(offer)
         if runtime is None or runtime.revision != offer["profile"]:
             raise Rejected("art_unavailable", 409)
         fenced = Event()
@@ -438,7 +494,8 @@ class InferenceWorker:
             if self.paired_runtime is None:
                 raise Rejected("profile_unavailable", 409)
             return self.paired_runtime
-        runtime = self.research_runtime if start.get("research_context") else self.runtime
+        runtime = self.narrator_runtime if start.get("narrator") else (
+            self.research_runtime if start.get("research_context") else self.runtime)
         if runtime is None:
             raise Rejected("profile_unavailable", 409)
         return runtime
@@ -602,7 +659,7 @@ def run_host(args, observe):
 
     from backend.enroll import peer_uid
     from backend.native_chat import worker_call
-    from backend.model_catalog import RESEARCH_ALIAS
+    from backend.model_catalog import NARRATOR_ALIAS, RESEARCH_ALIAS
     from backend.worker import from_args
     from .macos_memory import headroom
     from .native_runtime import NativeRuntime
@@ -657,6 +714,33 @@ def run_host(args, observe):
         from .art_runtime import ArtRuntime
 
         art_runtime = ArtRuntime(args.art_config, args.runtime_state)
+    narrator_runtime = None
+    if getattr(args, "narrator_config", None):
+        from .resident_mlx import ResidentRuntime
+
+        narrator_runtime = ResidentRuntime(args.narrator_config, args.runtime_state)
+        if narrator_runtime.profile_document["alias"] != NARRATOR_ALIAS:
+            raise ValueError("Narrator worker requires the specialist profile")
+    if runtime and runtime.profile_document["alias"] == NARRATOR_ALIAS:
+        raise ValueError("Stage narration through the separate narrator configuration")
+    specialist_art_runtime = None
+    if getattr(args, "specialist_art_config", None):
+        from .post_training_preview import SpecialistArtRuntime
+        from backend.post_training import exact, read_private
+
+        record = json.loads(read_private(args.specialist_art_config, 32768))
+        if (not args.art_config or not exact(record, {"engine", "model", "engine_receipt", "base", "candidate", "variant"})
+                or not record["candidate"]):
+            raise ValueError("Artist serving requires a fixed adapter and the existing checker")
+        specialist_art_runtime = SpecialistArtRuntime(args.art_config, args.runtime_state, **record)
+    training_runtime = None
+    if getattr(args, "training_config", None):
+        if args.node == "fios-core" or not args.remote:
+            raise ValueError("Post-training requires an enrolled Studio")
+        from .post_training import TrainingRuntime
+
+        training_runtime = TrainingRuntime(args.training_config, args.runtime_state, args.node,
+                                           observe(args.node)["memory_bytes"])
     if args.node == "fios-core":
         if args.inference_socket is None or args.remote:
             raise ValueError("Specify the Mini's private inference socket")
@@ -718,6 +802,8 @@ def run_host(args, observe):
                 if sandbox_runtime:
                     result["sandbox_revision"] = sandbox_runtime.revision
                     result["sandbox_ready"] = sandbox_runtime.quiescent()
+                if training_runtime or narrator_runtime or specialist_art_runtime:
+                    result["single_capable"] = runtime is not None
                 if research_runtime:
                     result["research_revision"] = research_runtime.revision
                     result["single_capable"] = runtime is not None
@@ -743,7 +829,9 @@ def run_host(args, observe):
 
             worker = InferenceWorker(control, transfer, capacity, runtime, paired_runtime=paired_runtime,
                                      research_runtime=research_runtime, sandbox_runtime=sandbox_runtime,
-                                     art_runtime=art_runtime, stopping=stopping.is_set)
+                                     art_runtime=art_runtime, training_runtime=training_runtime,
+                                     narrator_runtime=narrator_runtime, specialist_art_runtime=specialist_art_runtime,
+                                     stopping=stopping.is_set)
             while not stopping.is_set():
                 worker.step()
                 if last_reason is not None:
@@ -768,3 +856,9 @@ def run_host(args, observe):
                 research_runtime.stop()
             if art_runtime:
                 art_runtime.stop()
+            if training_runtime:
+                training_runtime.stop()
+            if narrator_runtime:
+                narrator_runtime.stop()
+            if specialist_art_runtime:
+                specialist_art_runtime.stop()

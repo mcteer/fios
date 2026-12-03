@@ -7,3 +7,5 @@ __pycache__/
 .DS_Store
 /art-benchmark-candidates/
 /search-benchmarks/mwmbl-public-excerpts.json
+
+/training-corpus/

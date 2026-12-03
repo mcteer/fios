@@ -78,3 +78,7 @@ Deliver in Spec 016 as the private identity and integration portion of [foundati
 - **Inference API.** Provide an OpenAI-compatible endpoint for model discovery and streaming chat completions. Route approved model aliases through the existing scheduler and publication controls. Verify cancellation on disconnect, token usage reporting and errors for unavailable capacity or exceeded limits.
 - **MCP server.** Expose an initial set of read-only, user-scoped tools and resources for retrieving authorized Project context once T010 is available and checking owned job status. Check role, credential scope and resource ownership on every request. Verify that MCP credentials cannot invoke administrative actions or access another user's data.
 - **Client qualification.** Run a real coding session using fios inference from Pi, fx.sh and a named VS Code extension. Record the tested versions, setup and supported API and MCP capabilities for each client. Exercise model selection, streaming, cancellation and, where the client supports MCP, the authorized tools. Verify revocation, access denial and quotas on both surfaces before public release.
+
+## Model post-training framework
+
+[Spec 018](018-post-training-framework/spec.md) turns the 015 D&D work into a supported Admin workflow for fitting, evaluating and managing local specialists. Prove reuse with unrelated text and image tasks. Carry forward early base capability checks, bounded Studio runs, disjoint data cohorts, first-attempt comparisons, independent promotion, withdrawal and rollback.

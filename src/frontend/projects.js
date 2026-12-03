@@ -1259,7 +1259,7 @@ submit("art-form", async () => {
   const fields = {project: selected, brief: prompt, subjects,
     edition: tools ? byId("art-edition").value : "campaign",
     style: tools ? byId("art-style").value : "fantasy",
-    setting: tools ? byId("art-setting").value : "medieval",
+    ...(tools ? {setting: byId("art-setting").value} : {}),
     ratio: tools ? byId("art-ratio").value : ratio,
     resolution: tools ? byId("art-resolution").value : resolution};
   if (!tools && artOptions.generation) {

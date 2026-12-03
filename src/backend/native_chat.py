@@ -211,6 +211,8 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
                         aliases[alias]["search"] = available and search.available(db, alias, trial=search_trial)
                 result = {"incarnation": scheduler.jobs.incarnation(db), "aliases": aliases,
                           "projects": projects is not None}
+                if generation is not None and scheduler.specialists is not None:
+                    result["campaign_narration"] = bool(scheduler.specialists.narrator(db))
                 if rehearsal:
                     result["rehearsal"] = True
                 if research is not None and not rehearsal and not search_trial:

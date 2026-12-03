@@ -328,6 +328,9 @@ def serve(args):
         raise ValueError("Managed releases require the private catalog, key, pin and approved Compose file")
     if native_releases and not all(release_args):
         raise ValueError("Native release roles require an installed release catalog")
+    specialist_deployment = getattr(args, "specialist_deployment", None)
+    if specialist_deployment and (not args.inference_key or args.large_rehearsal):
+        raise ValueError("Specialist serving requires the native chat controller")
     art_deployment = getattr(args, "art_deployment", None)
     if art_deployment and (not args.inference_key or args.large_rehearsal):
         raise ValueError("Art deployment requires an ordinary private inference controller")
@@ -394,6 +397,10 @@ def serve(args):
                 scheduler, store, LoopbackPolicy(args.policy_port, long_context=args.policy_long_context),
                 policy_revision=args.policy_revision, long_context=args.policy_long_context,
                 search_input_checker=fitted_checker)
+            if specialist_deployment:
+                from .specialist_release import SpecialistRelease
+
+                scheduler.specialists = SpecialistRelease(scheduler, specialist_deployment)
             if art_deployment:
                 from .art_qualification import configure_art
 
@@ -653,6 +660,7 @@ def main():
             p.add_argument("--inference-key", type=Path)
             p.add_argument("--sandbox-deployment", type=Path)
             p.add_argument("--art-deployment", type=Path)
+            p.add_argument("--specialist-deployment", type=Path)
             p.add_argument("--art-renderer", type=Path)
             p.add_argument("--art-renderer-sha256")
             p.add_argument("--pair-trials", type=Path)

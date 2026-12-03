@@ -15,7 +15,7 @@ from backend.enrollment import Rejected
 from .inference import read_completion
 from .macos_memory import footprint, headroom
 from .native_executor import watch_parent
-from .native_runtime import NativeRuntime, deployment_stamp
+from .native_runtime import NativeRuntime
 
 
 class LocalConnection(HTTPConnection):
@@ -58,8 +58,7 @@ class ResidentRuntime(NativeRuntime):
             if self.ready:
                 if self.interrupted.is_set() or self.process.poll() is not None:
                     raise Rejected("runtime_unavailable", 503)
-                if self.verified_deployment != deployment_stamp(self.engine, self.model):
-                    raise Rejected("profile_changed", 409)
+                self.check_deployment()
             else:
                 super().arm()
 
@@ -80,7 +79,10 @@ class ResidentRuntime(NativeRuntime):
                 environment = self.environment()
                 environment["PYTHONPATH"] = os.pathsep.join(
                     (str(Path(__file__).resolve().parents[1]), str(Path(backend_init).resolve().parents[1])))
-                process = self.spawn("agent.resident_mlx", (self.entry, str(self.model), str(endpoint)), environment)
+                arguments = (self.entry, str(self.model), str(endpoint))
+                if self.adapter is not None:
+                    arguments += ("--adapter", str(self.adapter))
+                process = self.spawn("agent.resident_mlx", arguments, environment)
             while self.clock() < deadline and not self.interrupted.is_set() and process.poll() is None:
                 connection = LocalConnection(endpoint, 0.25)
                 try:
@@ -178,7 +180,7 @@ class ResidentRuntime(NativeRuntime):
                 self.socket_directory = None
 
 
-def serve_mlx_lm(model, endpoint):
+def serve_mlx_lm(model, endpoint, adapter=None):
     import sys
     from mlx_lm import server
 
@@ -207,6 +209,8 @@ def serve_mlx_lm(model, endpoint):
     server._run_http_server = serve
     server.LRUPromptCache = WeightsOnlyCache
     sys.argv[1:] = ["--model", model, "--allowed-origins", ""]
+    if adapter is not None:
+        sys.argv[1:] += ["--adapter-path", adapter]
     server.main()
 
 
@@ -233,12 +237,17 @@ def main():
     parser.add_argument("entry", choices=("mlx_lm.server", "mlx_vlm.server"))
     parser.add_argument("model")
     parser.add_argument("endpoint")
+    parser.add_argument("--adapter")
     args = parser.parse_args()
     if os.getppid() != args.parent or os.getpgrp() != os.getpid():
         return
     watch_parent(args.parent)
-    serve = serve_mlx_lm if args.entry == "mlx_lm.server" else serve_mlx_vlm
-    serve(args.model, args.endpoint)
+    if args.entry == "mlx_lm.server":
+        serve_mlx_lm(args.model, args.endpoint, args.adapter)
+    elif args.adapter is None:
+        serve_mlx_vlm(args.model, args.endpoint)
+    else:
+        raise ValueError("Adapter requires MLX-LM")
 
 
 if __name__ == "__main__":

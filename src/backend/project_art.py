@@ -65,8 +65,10 @@ def preview(projects, owner, action, data, *, policy=None, chat=False):
     try:
         if action == "art-options":
             return options(data["edition"])
+        if "setting" in data and not isinstance(data["setting"], str):
+            raise ValueError("Invalid art setting")
         return prepare_brief(data["edition"], data["style"], data["ratio"], effective, data["subjects"],
-                             resolution=data.get("resolution", "medium"), setting=data.get("setting", "medieval"))
+                             resolution=data.get("resolution", "medium"), setting=data.get("setting"))
     except (TypeError, ValueError):
         raise Rejected("invalid_art_brief") from None
 
@@ -146,14 +148,31 @@ class ArtService:
                 SELECT metadata FROM content.project_art_requests
                 WHERE id=? AND project=? AND incarnation=? AND state IN ('queued','running','checking')
             """, (art["request"], art["project"], self.scheduler.jobs.incarnation(db))).fetchone()
-        return (row is not None and self.qualification.active(db, art["slot"]) == (intent["profile"], art["sequence"])
+        return (row is not None and self.current_decision(db, intent)
                 and self.player_current(db, art["project"], json.loads(row["metadata"])))
+
+    def specialist(self, db, intent):
+        mode = intent["art"].get("specialist")
+        service = self.scheduler.specialists
+        if mode and service:
+            return service.active(db, mode, intent["art"]["slot"])
+        return None
+
+    def current_decision(self, db, intent):
+        art = intent["art"]
+        if "specialist" in art:
+            active = self.specialist(db, intent)
+            return bool(active and (active[0]["profile"], active[1]) == (intent["profile"], art["sequence"]))
+        return self.qualification.active(db, art["slot"]) == (intent["profile"], art["sequence"])
 
     def fit(self, db, intent, slot, capacity, *, preparing):
         if slot != intent["art"]["slot"] or not capacity or not self.current(db, intent):
             return False
-        reserve = self.peaks[slot] if preparing else 0
-        return (capacity.get("art_revision") == intent["profile"] and capacity["pressure"] == "normal"
+        specialist = self.specialist(db, intent)
+        required = specialist[0]["peak_bytes"] if specialist else self.peaks[slot]
+        reserve = required if preparing else 0
+        field = "specialist_art_revision" if specialist else "art_revision"
+        return (capacity.get(field) == intent["profile"] and capacity["pressure"] == "normal"
                 and capacity["available"] >= HEADROOM + reserve)
 
     def placements(self, *, likeness=False, swap=False):
@@ -163,6 +182,10 @@ class ArtService:
 
     def available(self, *, likeness=False, swap=False):
         with self.store.transaction(write=False) as db:
+            specialist = self.scheduler.specialists
+            mode = "portraits" if likeness else "scenes"
+            if not swap and specialist and any(specialist.choices(db, mode)):
+                return self.scheduler.jobs.incarnation(db)
             if any(self.qualification.active(db, slot) for slot in self.placements(likeness=likeness, swap=swap)):
                 return self.scheduler.jobs.incarnation(db)
         return None
@@ -172,7 +195,7 @@ class ArtService:
             return row["state"]
         intent = json.loads(job["intent"])
         art = intent["art"]
-        if (self.qualification.active(db, art["slot"]) != (intent["profile"], art["sequence"])
+        if (not self.current_decision(db, intent)
                 or not self.player_current(db, art["project"], json.loads(row["metadata"]))):
             return "stale"
         return "ready" if job["state"] == "succeeded" else "checking"
@@ -281,21 +304,42 @@ class ArtService:
                     if list(actual) != swap["size"]:
                         raise Rejected("invalid_art_edit")
                 placements = self.placements(likeness=reference is not None, swap=swap is not None)
-                choices = [(slot, self.qualification.active(db, slot)) for slot in sorted(placements)]
-                eligible = [(slot, decision) for slot, decision in choices if decision]
-                if not eligible:
+                choices = []
+                for slot in sorted(placements):
+                    active = self.qualification.active(db, slot)
+                    if active:
+                        choices.append((slot, *active, self.peaks[slot], None))
+                if scheduler.specialists and swap is None and "player" not in data:
+                    from agent.campaign_art import dnd_scene
+
+                    if reference:
+                        mode = "portraits"
+                    elif dnd_scene(data["brief"]) or (
+                            not chat and self.storage.projects.owned(db, owner, project)["kind"] == "campaign"):
+                        mode = "scenes"
+                    else:
+                        mode = None
+                    if mode:
+                        specialty = [(slot, review["profile"], seq, review["peak_bytes"], mode)
+                                     for slot, review, seq in scheduler.specialists.choices(db, mode)]
+                        choices = specialty or choices
+                if not choices:
                     raise Rejected("art_unavailable", 503)
+
                 def capacity_rank(candidate):
-                    slot, (profile, _) = candidate
+                    slot, profile, _, peak, mode = candidate
                     cap = scheduler.fresh(slot)
-                    ready = (cap is not None and cap.get("art_revision") == profile
-                             and cap["pressure"] == "normal" and cap["available"] >= HEADROOM + self.peaks[slot])
+                    field = "specialist_art_revision" if mode else "art_revision"
+                    ready = (cap is not None and cap.get(field) == profile
+                             and cap["pressure"] == "normal" and cap["available"] >= HEADROOM + peak)
                     held = db.execute("SELECT 1 FROM holds WHERE slot=?", (slot,)).fetchone() is not None
                     return not (ready and not held), not ready, slot
 
-                slot, (profile, sequence) = min(eligible, key=capacity_rank)
-                intent = dict(resource_class=RESOURCE, profile=profile, tokens=1, deadline=300,
-                              art=dict(slot=slot, sequence=sequence, request=request, project=project))
+                slot, profile, sequence, _, mode = min(choices, key=capacity_rank)
+                art = dict(slot=slot, sequence=sequence, request=request, project=project)
+                if mode:
+                    art["specialist"] = mode
+                intent = dict(resource_class=RESOURCE, profile=profile, tokens=1, deadline=300, art=art)
                 job = scheduler.jobs.enqueue(db, owner, scope, encoded(intent), 300)
                 return {"request": request, "job": job["id"], "state": state}
         if action == "art-history":

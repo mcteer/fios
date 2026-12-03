@@ -291,6 +291,9 @@ class JobLedger:
                     SELECT o.*, h.host AS hold_host FROM operation_release_holds h
                     JOIN operations o ON o.id=h.operation
                 """).fetchall()
+            withdrawals = (db.execute("SELECT source FROM specialist_withdrawals").fetchall()
+                           if db.execute("SELECT 1 FROM sqlite_master WHERE name='specialist_withdrawals'").fetchone()
+                           else ())
             version = db.execute("PRAGMA user_version").fetchone()[0]
             has_large_candidates = db.execute(
                 "SELECT 1 FROM sqlite_master WHERE name='large_candidates'").fetchone()
@@ -338,6 +341,9 @@ class JobLedger:
                         db.execute("UPDATE operations SET state='failed-held',reason='restore_history_unknown' "
                                    "WHERE id=?", (row["id"],))
                         Operations(candidate).event(db, row["id"], "failed-held", "restore_history_unknown")
+                if withdrawals:
+                    db.execute("CREATE TABLE IF NOT EXISTS specialist_withdrawals (source TEXT PRIMARY KEY)")
+                    db.executemany("INSERT OR IGNORE INTO specialist_withdrawals VALUES (?)", withdrawals)
                 # A snapshot can predate an operator withdrawal or a failed trial.
                 if db.execute("SELECT 1 FROM sqlite_master WHERE name='model_aliases'").fetchone():
                     db.execute("DELETE FROM model_aliases")

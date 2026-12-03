@@ -172,6 +172,9 @@ def main():
     parser.add_argument("--research-config", type=Path)
     parser.add_argument("--sandbox-config", type=Path)
     parser.add_argument("--art-config", type=Path)
+    parser.add_argument("--training-config", type=Path)
+    parser.add_argument("--narrator-config", type=Path)
+    parser.add_argument("--specialist-art-config", type=Path)
     parser.add_argument("--inference-socket", type=Path)
     parser.add_argument("--runtime-state", type=Path)
     parser.add_argument("--recover-orbstack", action="store_true")
@@ -219,13 +222,15 @@ def main():
                 or not args.release_requests.is_dir() or not args.release_receipts.is_dir()
                 or args.release_requests.resolve() == args.release_receipts.resolve()):
             parser.error("The enrolled worker's release relay requires two installed directions")
-    has_runtime = args.inference_config or args.pair_config or args.research_config or args.sandbox_config or args.art_config
+    studio_runtime = any((args.pair_config, args.research_config, args.sandbox_config,
+                          args.art_config, args.training_config, args.narrator_config, args.specialist_art_config))
+    has_runtime = args.inference_config or studio_runtime
     if args.operations_capacity and (not args.remote or has_runtime):
         parser.error("Operations capacity reporting applies to an enrolled worker without inference")
     if args.recover_orbstack and (not args.watch or args.remote or has_runtime):
         parser.error("OrbStack recovery requires the native telemetry watch process")
-    if (args.pair_config or args.research_config or args.sandbox_config or args.art_config) and (not args.remote or args.node == "fios-core"):
-        parser.error("Paired inference, research, art and sandbox execution require an enrolled native Studio worker")
+    if studio_runtime and (not args.remote or args.node == "fios-core"):
+        parser.error("Studio-only runtimes require an enrolled native Studio worker")
     try:
         if has_runtime:
             from agent.inference_worker import run_host

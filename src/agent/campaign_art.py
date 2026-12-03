@@ -16,10 +16,21 @@ _STYLES = _IMAGE["styles"] | _PROFILE["styles"]
 _SETTINGS = _PROFILE["settings"]
 _LOCATIONS = _PROFILE["locations"]
 _WEAPONS = _PROFILE["weapons"]
+_STEAMPUNK = r"steam[-‐‑–— ]?punk\b"
+_EXCLUDED_STEAMPUNK = re.compile(
+    r"\b(?:(?:no|not|without|avoid|instead of|rather than)\s+(?:an?\s+)?|non[-‐‑–— ])" + _STEAMPUNK,
+    re.IGNORECASE,
+)
 _UNPOPULATED_VIEW = re.compile(
     r"^(?:an?\s+(?:peaceful,?\s+)?unoccupied\b|a\s+(?:scenic\s+)?(?:painting|illustration)\s+of\s+the\s+empty\b)",
     re.IGNORECASE,
 )
+_FACE_PORTRAIT = re.compile(
+    r"\b(?:headshot|head[- ]and[- ]shoulders|bust[- ]length|(?:chest|shoulders?)[- ]up|"
+    r"close(?:[- ]up)? (?:frontal |profile |three[- ]quarter )?portrait|"
+    r"(?:close[- ]up|three[- ]quarter view) of (?:(?:his|her|their|the) )?face)\b", re.I,
+)
+_FULL_FIGURE = re.compile(r"\b(?:full[- ](?:body|length|figure)|head[- ]to[- ]toe|wide shot)\b", re.I)
 _WEAPON_ALIASES = {
     "Greatclub": ("great club",), "Handaxe": ("hand axe",), "Battleaxe": ("battle axe",),
     "Greataxe": ("great axe",), "Greatsword": ("great sword",), "Longsword": ("long sword",),
@@ -143,19 +154,32 @@ def _weapon_directions(scene):
     return dict(list(found.items())[:3])
 
 
-def prepare_brief(edition, style, ratio, brief, subjects, *, resolution="medium", setting="medieval"):
+def dnd_scene(brief):
+    species = set(_named_species(brief, _CATALOG))
+    return bool(species & {"shadar-kai", "dragonborn", "goliath", "tiefling", "aasimar", "orc", "half-orc", "halfling"}
+                or (species & {"gnome", "dwarf", "elf", "half-elf"}
+                    and (_EQUIPMENT["armor"].search(brief) or _weapon_directions(brief)))
+                or _place_directions(brief)
+                or re.search(r"\b(?:d&d|dungeons (?:and|&) dragons)\b", brief, re.IGNORECASE))
+
+
+def prepare_brief(edition, style, ratio, brief, subjects, *, resolution="medium", setting=None):
     """Resolve each named subject separately, then bound the effective prompt."""
     choices = options(edition)
+    scene = _text(brief, 4096)
+    if setting is None:
+        positive = _EXCLUDED_STEAMPUNK.sub("", scene)
+        setting = "steampunk" if re.search(r"\b" + _STEAMPUNK, positive, re.IGNORECASE) else "medieval"
     if (style not in choices["styles"] or ratio not in choices["ratios"]
             or resolution not in RESOLUTIONS or setting not in _SETTINGS):
         raise ValueError("Unknown style, ratio, resolution or setting")
     if not isinstance(subjects, list) or len(subjects) > 6:
         raise ValueError("Invalid art subjects")
-    scene = _text(brief, 4096)
     inferred = not subjects
     if inferred:
         subjects = [dict(name=species.replace("-", " ").title(), species=species, lineage="", palette="")
                     for species in _named_species(scene, choices["species"] + choices["supplements"])[:6]]
+    face_portrait = len(subjects) == 1 and bool(_FACE_PORTRAIT.search(scene)) and not _FULL_FIGURE.search(scene)
     preset = _SETTINGS[setting]
     # Avoid seeding incidental gear in a portrait that only requests clothing.
     weapons = _weapon_directions(scene)
@@ -166,6 +190,11 @@ def prepare_brief(edition, style, ratio, brief, subjects, *, resolution="medium"
     ]
     if half_plate:
         equipment.append(_PROFILE["armor"]["half_plate"])
+    if setting == "steampunk":
+        if half_plate:
+            equipment.append(preset["armor"])
+        if weapons:
+            equipment.append(preset["weapon"])
     directions = []
     resolved = []
     names = set()
@@ -183,14 +212,21 @@ def prepare_brief(edition, style, ratio, brief, subjects, *, resolution="medium"
             raise ValueError("Unknown adult figure reference")
         if build and build not in _MUSCLE_MASS:
             raise ValueError("Unknown muscle mass")
+        if figure in _ADULT_STUDIES:
+            face_portrait = False
         if name.casefold() in names or species not in choices["species"] + choices["supplements"]:
             raise ValueError("Duplicate or unavailable subject")
         names.add(name.casefold())
         record = _CATALOG[species]
+        default_build = record.get("default_build")
         variants = _lineages(record, edition)
         if lineage and lineage not in variants:
             raise ValueError("Unknown lineage for this edition")
-        anatomy = " ".join(f"{region.capitalize()}: {cue}" for region, cue in record["anatomy"].items())
+        regions = dict(record["anatomy"])
+        orc_family = species in {"orc", "half-orc"}
+        if orc_family:
+            regions["head"] += " " + _PROFILE["shared_anatomy"]["lower_tusks"]
+        anatomy = " ".join(f"{region.capitalize()}: {cue}" for region, cue in regions.items())
         if edition == "5.1" and record.get("legacy"):
             anatomy += " " + record["legacy"]
         palette = palette or variants.get(lineage, record["palette"])
@@ -201,7 +237,10 @@ def prepare_brief(edition, style, ratio, brief, subjects, *, resolution="medium"
         direction = ""
         if figure:
             subject["figure"] = figure
-            direction = _HUMANOID[figure.removesuffix("-study")] + " "
+            if face_portrait:
+                direction = f"Adult {figure.removeprefix('adult-')}. "
+            else:
+                direction = _HUMANOID[figure.removesuffix("-study")] + " "
             if figure in _ADULT_STUDIES:
                 direction += _ADULT_STUDIES[figure] + " "
         if build:
@@ -210,15 +249,24 @@ def prepare_brief(edition, style, ratio, brief, subjects, *, resolution="medium"
                 # Lead with the build for a solo figure study. Keep build cues
                 # attached to each name when multiple subjects share a scene.
                 scene = f"{_PROFILE['study_builds'][build]} {scene}"
+            elif face_portrait:
+                direction += f"Individual build: {build}. "
             else:
                 direction += _MUSCLE_MASS[build] + " "
+        elif default_build and not face_portrait:
+            direction += f"Default unless the brief specifies another build. {_MUSCLE_MASS[default_build]} "
         resolved.append(subject)
-        directions.append(f"{name} ({species}{', ' + lineage if lineage else ''}). "
-                          f"{direction}{anatomy} Palette: {palette}"
+        visible_anatomy = regions["head"] if face_portrait else anatomy
+        # Put complexion next to the species name before describing the orc's teeth.
+        traits = (f"Palette: {palette} {direction}{visible_anatomy}" if orc_family else
+                  f"{direction}{visible_anatomy} Palette: {palette}")
+        directions.append(f"{name} ({species}{', ' + lineage if lineage else ''}). {traits}"
                           + (f". Individual features for {name}: {appearance}" if appearance else ""))
     # An all-study scene receives no default clothing or gear cues.
     study_only = resolved and all(item.get("figure") in _ADULT_STUDIES for item in resolved)
     style_direction = _PROFILE["study_styles"].get(style, _STYLES[style]) if study_only else _STYLES[style]
+    if face_portrait:
+        style_direction = _PROFILE["portrait_styles"][style]
     places = _place_directions(scene)
     # Character defaults were introducing figures into explicitly empty vistas.
     landscape_only = places and not resolved and _UNPOPULATED_VIEW.match(scene)
@@ -239,9 +287,11 @@ def prepare_brief(edition, style, ratio, brief, subjects, *, resolution="medium"
     if inferred:
         prompt.extend(directions)
     prompt.append(style_direction)
+    if setting == "steampunk" and not study_only:
+        prompt.append(preset["scenery"])
     if not study_only and not landscape_only:
-        prompt.extend([preset["wardrobe"], *equipment])
-    if not landscape_only:
+        prompt.extend([preset["portrait_wardrobe" if face_portrait else "wardrobe"], *equipment])
+    if not landscape_only and not face_portrait:
         prompt.append(_HUMANOID["common"])
     if not inferred:
         prompt.extend(directions)

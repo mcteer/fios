@@ -659,6 +659,11 @@ class ChatWebTests(unittest.TestCase):
         self.assertEqual(preview["size"], [768, 1024])
         code, hi = post("art-prepare", dict(data, resolution="high"))
         self.assertEqual((code, hi["size"]), (200, [1008, 1344]))
+        themed = dict(data, brief="A steampunk orc in half plate carrying a light crossbow in Sharn.", subjects=[])
+        code, steam = post("art-prepare", themed)
+        self.assertEqual((code, steam["setting"]), (200, "steampunk"))
+        self.assertIn("steam-age silhouette with riveted metal", steam["brief"])
+        self.assertEqual(post("art-prepare", dict(themed, setting=None))[0], 400)
         self.assertEqual(post("art-prepare", dict(data, resolution="arbitrary"))[0], 400)
         self.assertNotEqual(post("art-submit", data)[0], 200)
 

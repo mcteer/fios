@@ -5,10 +5,10 @@ import secrets
 
 from .enrollment import Rejected
 from .job_ledger import encoded, identifier, integer
-from .model_catalog import ALIASES, LARGE_ALIAS, LARGE_DEADLINE, thinking_settings
+from .model_catalog import ALIASES, LARGE_ALIAS, LARGE_DEADLINE, NARRATOR_ALIAS, thinking_settings
 from .project_context import search
 from .project_handouts import visible
-from .project_modes import PRESET, MODES, decision, instructions
+from .project_modes import DM_MODES, DM_PRESET, MODES, PRESET, decision, dm_instructions, instructions
 from .projects import bounded
 
 SCHEMA = """
@@ -72,6 +72,8 @@ class ProjectGeneration:
                         if profile and profile["policy"] == policy:
                             options[alias] = [mode for mode in MODES if decision(
                                 db, self.chats.jobs, mode, profile["revision"], PRESET, policy)]
+                    if self.scheduler.specialists and self.scheduler.specialists.narrator(db):
+                        options[NARRATOR_ALIAS] = list(DM_MODES)
                 return {"aliases": options, "incarnation": self.chats.jobs.incarnation(db)}
         if action == "generate":
             return self.submit(owner, project, data, policy)
@@ -156,7 +158,8 @@ class ProjectGeneration:
         from .conversations import ANSWER_BYTES, PLACEHOLDER, TITLE_BYTES, valid_key
 
         alias, mode = data["alias"], data["mode"]
-        if alias not in ALIASES or mode not in MODES:
+        narrator = alias == NARRATOR_ALIAS
+        if (not narrator and alias not in ALIASES) or mode not in (DM_MODES if narrator else MODES):
             raise Rejected("invalid")
         brief = identifier(data["brief"]) if mode == "handout" else bounded(data["brief"], 16384)
         required = data["required"]
@@ -190,10 +193,14 @@ class ProjectGeneration:
                 if prior["digest"] != digest:
                     raise Rejected("conflict", 409)
                 return {"job": prior["job"]}
-            profile = self.scheduler.catalog.active(db, alias)
+            specialist = self.scheduler.specialists
+            profile = (specialist.narrator(db) if specialist else None) if narrator else self.scheduler.catalog.active(db, alias)
             settings = json.loads(item["settings"])
-            qualification = (decision(db, self.chats.jobs, mode, profile["revision"], PRESET, policy)
-                             if profile and profile["policy"] == policy else None)
+            qualification = None
+            preset = DM_PRESET if narrator else PRESET
+            if profile and profile["policy"] == policy:
+                qualification = (profile["qualification"] if narrator else
+                                 decision(db, self.chats.jobs, mode, profile["revision"], preset, policy))
             if (not qualification or settings["preset"] != PRESET or item["kind"] not in ("campaign", "general")):
                 raise Rejected("mode_unqualified", 409)
             effort = {}
@@ -223,17 +230,41 @@ class ProjectGeneration:
             recap = next((row["id"] for row in rows if row["kind"] == "recap"), None)
             mandatory = [indexed[value] for value in dict.fromkeys(required + ([recap] if recap else []))]
             ranked = [row for row in search(rows, brief[:320], match_any=True) if row not in mandatory]
-            system = instructions(mode)
+            system = dm_instructions(mode) if narrator else instructions(mode)
             selected = list(mandatory)
+            history = []
+            if mode == "dialogue" and thread is not None:
+                prior_rows = db.execute("""
+                    SELECT w.job,g.context,s.text,j.intent FROM content.workspace_generations w
+                    JOIN content.project_generations g ON g.job=w.job
+                    JOIN content.segments s ON s.job=w.job AND s.policy=?
+                    JOIN main.jobs j ON j.id=w.job AND j.owner=? AND j.state='succeeded'
+                    WHERE w.thread=? AND g.project=? AND g.mode<>'handout'
+                    ORDER BY w.rowid DESC LIMIT 4
+                """, (policy, owner, thread, project)).fetchall()
+                for prior in reversed(prior_rows):
+                    try:
+                        prior_context = current(db, prior["job"])
+                    except Rejected:
+                        continue
+                    if not self.scheduler.inference_profile(db, json.loads(prior["intent"])):
+                        continue
+                    prompt = json.loads(prior_context["messages"][-1]["content"])["brief"]
+                    history.append({"request": prompt[-1000:], "draft": prior["text"][:2000]})
 
             def payload():
                 sources = [dict(title=row["title"], body=row["body"]) for row in selected]
-                return encoded({"brief": brief, "preferences": settings["preferences"] if mode != "handout" else "",
-                                "sources": sources})
+                content = {"brief": brief, "preferences": settings["preferences"] if mode != "handout" else "",
+                           "sources": sources}
+                if history:
+                    content["previous_private_drafts"] = history
+                return encoded(content)
 
             # The byte ceiling bounds transfer, storage and checker input.
             # The selected worker fits whole excerpts with its pinned tokenizer.
             budget = 16384
+            while history and len(payload().encode()) + len(system.encode()) > budget:
+                history.pop(0)
             if len(payload().encode()) + len(system.encode()) > budget:
                 raise Rejected("context_limit", 413)
             for row in ranked[:32]:
@@ -254,7 +285,8 @@ class ProjectGeneration:
             deadline = LARGE_DEADLINE if alias == LARGE_ALIAS else 120
             intent = encoded(dict(profile=profile["revision"], alias=alias, tokens=profile["output"],
                                   deadline=deadline, resource_class="inference", project=project,
-                                  inventory=False, mode=mode, preset=PRESET, qualification=qualification, **effort))
+                                  inventory=False, mode=mode, preset=preset, qualification=qualification,
+                                  **({"narrator_slot": profile["slot"]} if narrator else {}), **effort))
             job = self.chats.jobs.enqueue(db, owner, secrets.token_hex(16), intent, deadline)["id"]
             db.execute("INSERT INTO content.conversations(id,owner,request_key,title,activity) VALUES (?,?,?,?,?)",
                        (conversation, owner, secrets.token_hex(16), PLACEHOLDER, int(self.chats.jobs.wall())))
