@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 
-from .inventory import NODES, OBSERVATIONS, valid_sample
+from .inventory import NODES, OBSERVATIONS, active_artifact, valid_sample
 
 _previous_cpu = None
 _previous_link = None
@@ -155,6 +155,23 @@ def attest_readiness():
         })
 
 
+def inference_release_config(config, artifact):
+    """Select an optional profile configuration bound to the installed release."""
+    if config is None or active_artifact(artifact) is None:
+        return config
+    overlay = config.with_name(f"{config.stem}.release-{artifact}{config.suffix}")
+    try:
+        overlay.lstat()
+    except FileNotFoundError:
+        return config
+    from .enrollment import private_path
+
+    # Fail closed on a malformed release overlay. Falling back here could
+    # start a worker with the wrong runtime identity after activation.
+    private_path(overlay)
+    return overlay
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--node", required=True, choices=NODES)
@@ -224,6 +241,8 @@ def main():
             parser.error("The enrolled worker's release relay requires two installed directions")
     studio_runtime = any((args.pair_config, args.research_config, args.sandbox_config,
                           args.art_config, args.training_config, args.narrator_config, args.specialist_art_config))
+    if args.remote and args.inference_config:
+        args.inference_config = inference_release_config(args.inference_config, os.environ.get("FIOS_ACTIVE_ARTIFACT"))
     has_runtime = args.inference_config or studio_runtime
     if args.operations_capacity and (not args.remote or has_runtime):
         parser.error("Operations capacity reporting applies to an enrolled worker without inference")

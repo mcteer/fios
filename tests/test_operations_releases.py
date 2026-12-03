@@ -17,6 +17,38 @@ from backend.release_activator import Activator, LocalReleases, ManagementImageA
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_runtime_configuration_follows_signed_worker_artifact(self):
+        from backend.host_agent import inference_release_config
+
+        with TemporaryDirectory() as directory:
+            baseline = Path(directory) / "runtime.json"
+            candidate = baseline.with_name(f"runtime.release-{'e' * 64}.json")
+            candidate.write_text("{}")
+            candidate.chmod(0o600)
+            self.assertEqual(inference_release_config(baseline, "e" * 64), candidate)
+            self.assertEqual(inference_release_config(baseline, "b" * 64), baseline)
+            candidate.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, "private"):
+                inference_release_config(baseline, "e" * 64)
+
+    def test_coding_policy_defaults_bind_to_the_installed_controller_artifact(self):
+        from types import SimpleNamespace
+        from backend.enroll import installed_coding_defaults
+
+        with TemporaryDirectory() as directory:
+            active = Path(directory) / ("e" * 64)
+            active.mkdir()
+            (active / "coding-policy.json").write_text(
+                '{"policy_port":8774,"policy_revision":"' + "f" * 64 + '"}'
+            )
+            config = SimpleNamespace(inference_key=Path("unused"), coding_policy_port=None,
+                                     coding_policy_revision=None)
+            installed_coding_defaults(config, active, "a" * 64)
+            self.assertIsNone(config.coding_policy_port)
+            installed_coding_defaults(config, active, "e" * 64)
+            self.assertEqual((config.coding_policy_port, config.coding_policy_revision),
+                             (8774, "f" * 64))
+
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)

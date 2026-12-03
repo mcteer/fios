@@ -268,8 +268,26 @@ def installed_search_defaults(args, release_root, artifact):
     args.search_trial_key = args.inference_key.with_name("search-trial.key")
 
 
+def installed_coding_defaults(args, release_root, artifact):
+    """Read the optional policy binding from the signed controller artifact."""
+    if (not args.inference_key or args.coding_policy_port is not None or args.coding_policy_revision is not None
+            or not artifact or release_root.name != artifact):
+        return
+    path = release_root / "coding-policy.json"
+    if not path.exists():
+        return
+    data = json_object(path.read_bytes())
+    if data.keys() != {"policy_port", "policy_revision"}:
+        raise ValueError("Invalid installed coding policy configuration")
+    args.coding_policy_port = data["policy_port"]
+    args.coding_policy_revision = data["policy_revision"]
+
+
 def serve(args):
-    installed_search_defaults(args, Path(__file__).resolve().parents[2], os.environ.get("FIOS_ACTIVE_ARTIFACT"))
+    release_root = Path(__file__).resolve().parents[2]
+    artifact = os.environ.get("FIOS_ACTIVE_ARTIFACT")
+    installed_search_defaults(args, release_root, artifact)
+    installed_coding_defaults(args, release_root, artifact)
     directory = args.state_dir.absolute()
     ledger = Ledger(directory)
     if not args.openssl.is_absolute() or not args.openssl.is_file():
