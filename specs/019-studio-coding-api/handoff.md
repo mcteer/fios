@@ -64,3 +64,33 @@ message required by the Flash Next template, preserving the blocks' order and co
 fx startup request measured 11,519 input tokens, exceeding the 12,288-token profile's 11,264-token
 input budget. The next candidate uses 16,384 total model tokens with a 16,384-token structured checker.
 Both caps require fresh verification and are not advertised in the live client configurations yet.
+
+## Harness and resource tuning
+
+The local fx and Pi configurations cap a Flash Next agent run at 24 model responses.
+The fx launcher uses the documented step limit and starts compaction at 80% of usable input
+capacity. Pi keeps its built-in context compaction and uses a Fios-provider extension
+to stop at the same turn budget. A repeating-read fixture stopped at 24 Pi requests.
+The limit is a Fios setting selected to bound retries and context growth.
+
+Qwen documents separate sampling presets for instruct and thinking modes, adequate output
+space for multi-turn work, and preserving the reasoning history when thinking mode is used.
+The instruct candidate uses temperature 0.7, top-p 0.8, top-k 20, min-p 0, presence penalty
+1.5 and repetition penalty 1.0. The model profile owns these parameters. Fios has not
+qualified a thinking-mode coding profile or a private reasoning-history transport.
+
+Studio B completed a file-read round trip with the full fx context at 16,384 total tokens.
+Studio A completed two dependent file reads and a final answer with 2,048 reserved output
+tokens. The installed fx client also sent its normal project request with the 16,384/2,048
+candidate metadata in a fixture. These measurements do not replace release qualification.
+
+The Mini checker initially failed the full fx transcript at its resource guard. The
+16,384-token checker uses smaller prefill batches and an 8-bit KV cache, retaining its
+existing memory and swap guardrails. The coding-specific checker has a bounded 60-second
+inference deadline. Requalify the exact policy digest before deployment.
+
+- [Qwen Flash Next model card](https://huggingface.co/Qwen/Qwen3.8-Flash-Next#best-practices)
+- [MLX-LM long-context serving](https://github.com/ml-explore/mlx-lm/blob/main/mlx_lm/SERVER.md)
+- [fx configuration and loop settings](https://fx.sh/docs/configure-fx/configuration)
+- [Pi compaction](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/compaction.md)
+- [Pi extension events](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)

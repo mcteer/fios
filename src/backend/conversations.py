@@ -384,6 +384,7 @@ class ConversationStore:
                     raise Rejected("model_unavailable", 503)
                 if coding_api:
                     extra["coding_api"] = True
+                    deadline = max(deadline, 360)
                 if coding_request is not None and candidate["settings"].get("structured_tools") is not True:
                     raise Rejected("model_tools_unavailable", 503)
                 profile, tokens = candidate["revision"], candidate["output"]

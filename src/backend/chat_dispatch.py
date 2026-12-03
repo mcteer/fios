@@ -35,7 +35,7 @@ class Dispatch:
         self.policy_revision = policy_revision
         self.search_input_checker = search_input_checker
         self.coding_policy = coding_policy
-        self.policy_deadline = 63 if long_context or coding_policy else 12
+        self.policy_deadline = 123 if coding_policy else 63 if long_context else 12
 
     def expected_policy(self, alias, *, coding_api=False):
         if alias == "coding" and coding_api and self.coding_policy:

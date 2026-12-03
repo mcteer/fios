@@ -20,11 +20,11 @@ def require_approved(check, purpose, text):
 class LoopbackPolicy:
     """Call a separately qualified local policy service using a fixed contract."""
 
-    def __init__(self, port, *, long_context=False):
+    def __init__(self, port, *, long_context=False, coding=False):
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("Invalid policy port")
         self.port = port
-        self.timeout = 30.25 if long_context else 5.25
+        self.timeout = 60.25 if coding else 30.25 if long_context else 5.25
 
     def __call__(self, purpose, text, revision):
         if not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{64}", revision):

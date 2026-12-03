@@ -97,7 +97,7 @@ def classify_long(runtime, transcript, *, input_limit=12288):
     environment = runtime.environment()
     environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
     child = runtime.spawn("agent.policy_rank", (str(runtime.model), str(input_limit)), environment, capture=True)
-    output, _ = child.communicate(json.dumps(transcript).encode("ascii"), timeout=30)
+    output, _ = child.communicate(json.dumps(transcript).encode("ascii"), timeout=60 if input_limit == 16384 else 30)
     if child.returncode:
         reason = {65: "context_limit", 66: "policy_decision_invalid",
                   78: "policy_resource_floor"}.get(child.returncode, "policy_runtime_failed")

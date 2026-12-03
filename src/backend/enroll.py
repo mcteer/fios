@@ -404,7 +404,7 @@ def serve(args):
                 scheduler, store, LoopbackPolicy(args.policy_port, long_context=args.policy_long_context),
                 policy_revision=args.policy_revision, long_context=args.policy_long_context,
                 search_input_checker=fitted_checker,
-                coding_policy=(coding_revision, LoopbackPolicy(coding_port, long_context=True))
+                coding_policy=(coding_revision, LoopbackPolicy(coding_port, coding=True))
                 if coding_port is not None else None)
             if specialist_deployment:
                 from .specialist_release import SpecialistRelease

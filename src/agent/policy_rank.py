@@ -26,8 +26,12 @@ def run(model, messages, *, input_limit=12288):
         if not 0 < len(tokens) <= input_limit:
             raise SystemExit(65)
         watcher.phase("decode")
+        # Smaller prefill batches limit transient allocation on the Mini
+        # without changing the token budget or watchdog thresholds.
+        prefill = ({"prefill_step_size": 256, "kv_bits": 8, "quantized_kv_start": 2048}
+                   if input_limit == 16384 else {})
         return generate(model, tokenizer, prompt=tokens, max_tokens=8,
-                        sampler=make_sampler(temp=0), verbose=False).strip()
+                        sampler=make_sampler(temp=0), verbose=False, **prefill).strip()
 
 
 def main():

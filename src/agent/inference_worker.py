@@ -778,10 +778,15 @@ def run_host(args, observe):
         def transport(route, operation, data):
             request_timeout = 2
             if route == "inference":
-                request_timeout = (64 if operation in ("sandbox-input", "sandbox-finish", "code-review-finish")
-                                   or paired_runtime and paired_runtime.large_stage
-                                   or runtime and runtime.profile_document and
-                                   runtime.profile_document["settings"].get("structured_tools") else 13)
+                structured_coding = (runtime and runtime.profile_document
+                                     and runtime.profile_document["settings"].get("structured_tools"))
+                if structured_coding and operation in ("prompt", "publish"):
+                    request_timeout = 124
+                elif (operation in ("sandbox-input", "sandbox-finish", "code-review-finish")
+                      or paired_runtime and paired_runtime.large_stage):
+                    request_timeout = 64
+                else:
+                    request_timeout = 13
             status, body = reporter.request("/v1/" + route + "/" + operation, data,
                                             timeout=request_timeout)
             response = json.loads(body)
