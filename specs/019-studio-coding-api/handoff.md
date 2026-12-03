@@ -117,3 +117,21 @@ the script synchronizes verified limits and runs one file-read check for each
 harness and Studio combination. Live client limits and routing still depend on that
 activation. The effective Pi compaction settings after activation reserve 3,072
 tokens and retain up to 3,072 tokens of recent history.
+
+## Live verification
+
+Fios Core and both Studios are active on signed artifact
+`6d359bb123780e744ec2be59993090fccfc9e5d369888d3c7e99dc816efdf79b`.
+Both clients advertise 16,384 total tokens and 2,048 output tokens.
+The initial rollout smoke failed after activation and client sync. The local
+inference API was still running an older process and was restarted. Host-pinned
+requests now queue during the previous job's cleanup on the same Studio. An API
+regression test checks that a capacity failure still returns 503.
+
+After the restart and queue fix, Pi and fx each completed a live file-read
+round trip through both Studios. Both fx runs completed without gateway retries.
+The interactive MLX launcher opened on Edge A and the model list included both
+host-specific routes. An additional fx probe with the full checkout instructions
+hit an intermittent worker failure on the tool-result turn, then passed on
+rerun. The live worker exposed a generic failure reason, so the cause of that
+specific failure remains unconfirmed.
