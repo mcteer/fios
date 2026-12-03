@@ -600,7 +600,9 @@ class InferenceWorker:
             frames += 1
         self.report()
         self.control("renew", grant)
-        if getattr(runtime, "large_stage", None):
+        if getattr(runtime, "large_stage", None) or (
+            (getattr(runtime, "profile_document", None) or {}).get("settings", {}).get("structured_tools")
+        ):
             with ThreadPoolExecutor(max_workers=1) as pool:
                 publication = pool.submit(self.transfer, "publish", {**grant, "frames": frames})
                 while not publication.done():
@@ -777,7 +779,9 @@ def run_host(args, observe):
             request_timeout = 2
             if route == "inference":
                 request_timeout = (64 if operation in ("sandbox-input", "sandbox-finish", "code-review-finish")
-                                   or paired_runtime and paired_runtime.large_stage else 13)
+                                   or paired_runtime and paired_runtime.large_stage
+                                   or runtime and runtime.profile_document and
+                                   runtime.profile_document["settings"].get("structured_tools") else 13)
             status, body = reporter.request("/v1/" + route + "/" + operation, data,
                                             timeout=request_timeout)
             response = json.loads(body)

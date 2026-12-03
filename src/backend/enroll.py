@@ -289,6 +289,13 @@ def serve(args):
         raise ValueError("Inference requires a pinned policy endpoint and its own scheduler mode")
     if (args.policy_port is not None or args.policy_revision is not None) and not args.inference_key:
         raise ValueError("A policy endpoint requires inference configuration")
+    coding_port, coding_revision = args.coding_policy_port, args.coding_policy_revision
+    if coding_port is not None or coding_revision is not None:
+        if (not args.inference_key or not coding_port or not 1 <= coding_port <= 65535
+                or coding_port in (args.policy_port, args.search_input_policy_port, args.search_fitted_policy_port)
+                or not re.fullmatch(r"[a-f0-9]{64}", coding_revision or "")
+                or coding_revision == args.policy_revision):
+            raise ValueError("Coding policy requires its own loopback endpoint and pinned revision")
     search_policy_port = args.search_input_policy_port
     search_policy_revision = args.search_input_policy_revision
     search_fitted_port = args.search_fitted_policy_port
@@ -396,7 +403,9 @@ def serve(args):
             scheduler.dispatch = Dispatch(
                 scheduler, store, LoopbackPolicy(args.policy_port, long_context=args.policy_long_context),
                 policy_revision=args.policy_revision, long_context=args.policy_long_context,
-                search_input_checker=fitted_checker)
+                search_input_checker=fitted_checker,
+                coding_policy=(coding_revision, LoopbackPolicy(coding_port, long_context=True))
+                if coding_port is not None else None)
             if specialist_deployment:
                 from .specialist_release import SpecialistRelease
 
@@ -668,6 +677,8 @@ def main():
             p.add_argument("--policy-port", type=int)
             p.add_argument("--policy-revision")
             p.add_argument("--policy-long-context", action="store_true")
+            p.add_argument("--coding-policy-port", type=int)
+            p.add_argument("--coding-policy-revision")
             p.add_argument("--search-gateway-key", type=Path)
             p.add_argument("--search-gateway-port", type=int, default=8748)
             p.add_argument("--search-input-policy-port", type=int)

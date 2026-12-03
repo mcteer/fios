@@ -342,7 +342,8 @@ class Scheduler:
                    else self.catalog.active(db, intent["alias"]))
         if "rehearsal" in intent and profile and profile["rehearsal"] != intent["rehearsal"]:
             return None
-        expected_policy = self.dispatch.policy_revision if self.dispatch else None
+        expected_policy = (self.dispatch.expected_policy(intent["alias"], coding_api=intent.get("coding_api") is True)
+                           if self.dispatch else None)
         if profile and "qualification" in intent:
             from .project_modes import decision
             current = decision(db, self.jobs, intent["mode"], intent["profile"], intent["preset"],

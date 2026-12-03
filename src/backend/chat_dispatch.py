@@ -28,13 +28,25 @@ OPERATIONS = {
 
 class Dispatch:
     def __init__(self, scheduler, conversations, checker, *, policy_revision=None, long_context=False,
-                 search_input_checker=None):
+                 search_input_checker=None, coding_policy=None):
         self.scheduler = scheduler
         self.conversations = conversations
         self.checker = checker
         self.policy_revision = policy_revision
         self.search_input_checker = search_input_checker
-        self.policy_deadline = 63 if long_context else 12
+        self.coding_policy = coding_policy
+        self.policy_deadline = 63 if long_context or coding_policy else 12
+
+    def expected_policy(self, alias, *, coding_api=False):
+        if alias == "coding" and coding_api and self.coding_policy:
+            return self.coding_policy[0]
+        return self.policy_revision
+
+    def check_profile(self, purpose, text, profile):
+        if (self.coding_policy and profile["alias"] == "coding"
+                and profile["policy"] == self.coding_policy[0]):
+            return self.coding_policy[1](purpose, text, profile["policy"])
+        return self.checker(purpose, text, profile["policy"])
 
     def handle(self, operation, slot, session, data, *, authorize_peer):
         if operation not in OPERATIONS or data.keys() != OPERATIONS[operation]:
@@ -92,7 +104,7 @@ class Dispatch:
                     raise Rejected("frame_changed", 409)
 
             def check(purpose, text):
-                return self.checker(purpose, text, profile["policy"])
+                return self.check_profile(purpose, text, profile)
 
             self.conversations.publish(data["job"], answer, profile["policy"], check,
                                        authorize_final, lock=lock, transcript=transcript)
@@ -116,7 +128,7 @@ class Dispatch:
                         or self.search_sources(db, data["job"]) is not None):
                     raise Rejected("context_not_checked", 409)
                 text = self.prompt(db, data["job"], profile)
-            require_approved(lambda purpose, content: self.checker(purpose, content, profile["policy"]),
+            require_approved(lambda purpose, content: self.check_profile(purpose, content, profile),
                              "input", text)
             with lock, self.conversations.transaction() as db:
                 authorize(db)

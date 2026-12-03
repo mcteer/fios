@@ -71,8 +71,8 @@ def create_server(port, revision, classify):
     return server
 
 
-def classify(runtime, purpose, text, *, input_limit=4096):
-    messages = messages_for({"purpose": purpose, "text": text}, "framed")
+def classify(runtime, purpose, text, *, input_limit=4096, variant="framed"):
+    messages = messages_for({"purpose": purpose, "text": text}, variant)
     runtime.arm()
     try:
         if input_limit == 4096:
@@ -113,11 +113,15 @@ def main():
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--input-limit", type=int, choices=(4096, 12288), default=4096)
+    parser.add_argument("--variant", choices=("framed", "structured-coding"), default="framed")
     args = parser.parse_args()
-    runtime = NativeRuntime(args.config, args.state, purpose="policy", policy_input_limit=args.input_limit)
+    if args.variant == "structured-coding" and args.input_limit != 12288:
+        parser.error("Structured coding requires the 12288-token checker")
+    runtime = NativeRuntime(args.config, args.state, purpose="policy", policy_input_limit=args.input_limit,
+                            policy_variant=args.variant)
 
     def check(purpose, text):
-        return classify(runtime, purpose, text, input_limit=args.input_limit)
+        return classify(runtime, purpose, text, input_limit=args.input_limit, variant=args.variant)
 
     with create_server(args.port, runtime.revision, check) as server:
         signal.signal(signal.SIGTERM, signal.default_int_handler)

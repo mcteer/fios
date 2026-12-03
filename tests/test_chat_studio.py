@@ -784,6 +784,21 @@ class StudioChatTests(EnrolledStudioFixture, unittest.TestCase):
 
         self.scheduler.cancel("owner", self.job)
         case = self
+        observed = []
+
+        def coding_checker(purpose, _text, revision):
+            self.assertEqual(revision, "d" * 64)
+            self.assertFalse(self.runtime_active and purpose in ("answer", "title"))
+            observed.append(purpose)
+            return True
+
+        self.scheduler.dispatch.policy_revision = "f" * 64
+        self.scheduler.dispatch.coding_policy = ("d" * 64, coding_checker)
+        self.scheduler.dispatch.checker = lambda *_: self.fail("Ordinary checker handled a coding API job")
+        with self.assertRaisesRegex(Rejected, "model_unavailable"):
+            ordinary = self.store.create("owner", "ordinary-policy-control")
+            self.store.submit("owner", ordinary, self.jobs.context(), "ordinary", None, "coding", "Hello", False,
+                              expected_policy=self.scheduler.dispatch.expected_policy("coding"))
         calls = [{"id": "call_read", "type": "function", "function": {
             "name": "read", "arguments": '{"path":"fixture.py"}',
         }}]
@@ -815,7 +830,8 @@ class StudioChatTests(EnrolledStudioFixture, unittest.TestCase):
         def run(key, messages):
             conversation = self.store.create("owner", key)
             job = self.store.submit("owner", conversation, self.jobs.context(), key, None, "coding", "", False,
-                                    coding_request={"messages": messages, "tools": tools})["job"]
+                                    coding_request={"messages": messages, "tools": tools}, coding_api=True,
+                                    expected_policy="d" * 64)["job"]
             worker.step()
             self.assertEqual(self.jobs.get("owner", job)["state"], "succeeded")
             published = self.store.read("owner", conversation, "d" * 64)["turns"][0]["answer"]
@@ -831,6 +847,8 @@ class StudioChatTests(EnrolledStudioFixture, unittest.TestCase):
         self.assertEqual(run("follow-up", messages), {"content": "The value is 3.", "finish_reason": "stop",
                                                       "tool_calls": []})
         self.assertFalse(self.policy_violation)
+        self.assertEqual(observed.count("input"), 2)
+        self.assertEqual(observed.count("answer"), 2)
 
     def test_art_admission_requires_qualified_idle_studio_with_fresh_headroom(self):
         from types import SimpleNamespace

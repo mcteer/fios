@@ -14,7 +14,8 @@ import time
 
 from backend.enrollment import Rejected, private_path
 from backend.job_ledger import encoded
-from backend.model_catalog import NARRATOR_ALIAS, Profile, RESEARCH_ALIAS, RESEARCH_DEFAULT_THINKING, thinking_settings
+from backend.model_catalog import (FLASH_NEXT_INSTRUCT, NARRATOR_ALIAS, Profile, RESEARCH_ALIAS,
+                                   RESEARCH_DEFAULT_THINKING, thinking_settings)
 from .publication_prompt import prompt_digest
 from .inference import generate_text, generate_tool_completion
 
@@ -118,7 +119,7 @@ def verify_environment(engine, manifest, entry, executable_digest, *, paired=Fal
 
 
 class NativeRuntime:
-    def __init__(self, path, state, *, clock=time.monotonic, require_manifest=False, purpose=None, probe_artifact=None, pair_only=False, policy_input_limit=4096):
+    def __init__(self, path, state, *, clock=time.monotonic, require_manifest=False, purpose=None, probe_artifact=None, pair_only=False, policy_input_limit=4096, policy_variant="framed"):
         private_path(Path(path))
         private_path(Path(state), directory=True)
         self.state = Path(state)
@@ -160,6 +161,7 @@ class NativeRuntime:
         self.revision, self.entry, self.port = config["revision"], entry, config["port"]
         self.profile_document = None
         self.temperature = 0
+        self.sampling = None
         self.enable_thinking = False
         self.limits = None
         self.verified_deployment = None
@@ -200,7 +202,7 @@ class NativeRuntime:
                     name: digest_file(Path(__file__).with_name(name))
                     for name in ("native_runtime.py", "resident_mlx.py", "post_training_preview.py", "inference_worker.py")}})
             if purpose == "policy":
-                identity = {"artifact": artifact, "engine": environment, "prompt": prompt_digest("framed"),
+                identity = {"artifact": artifact, "engine": environment, "prompt": prompt_digest(policy_variant),
                             "worker": digest_file(Path(__file__).with_name("policy_worker.py"))}
                 if policy_input_limit != 4096:
                     identity["input_limit"] = policy_input_limit
@@ -217,6 +219,11 @@ class NativeRuntime:
                         or document["engine"] != environment or document["template"] != template):
                     raise ValueError("Serving profile does not match the staged runtime")
                 self.temperature = document["settings"]["temperature"]
+                self.sampling = document["settings"].get("sampling")
+                if self.sampling == FLASH_NEXT_INSTRUCT:
+                    if entry != "mlx_vlm.server":
+                        raise ValueError("Flash Next sampling requires the MLX-VLM adapter")
+                    self.no_thinking = True
                 self.enable_thinking = research and not budgeted
                 self.limits = document["context"] - document["output"], document["output"]
             self.verified_deployment = deployment_stamp(self.engine, self.model)
@@ -490,6 +497,8 @@ else:
                         enable_thinking=self.enable_thinking, thinking=limits,
                         on_first_generated=on_first_generated, on_first_text=on_first_text,
                         local_model=str(self.model) if self.entry == "mlx_vlm.server" else None)
+        if self.sampling is not None:
+            settings["sampling"] = self.sampling
         if tools is not None:
             return generate_tool_completion(self.port, checked, tools, **settings)
         return generate_text(self.port, checked, **settings)

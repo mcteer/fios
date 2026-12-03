@@ -20,6 +20,7 @@ LARGE_DEADLINE = 900
 ALIASES = ("general-chat", "coding", "paired-coding", LARGE_ALIAS)
 MODEL_ALIASES = (*ALIASES, RESEARCH_ALIAS)
 MINI_CEILING = 6_000_000_000
+FLASH_NEXT_INSTRUCT = "flash-next-instruct"
 THINKING_EFFORTS = {"low": "low", "medium": "medium", "high": "xhigh", "extra-high": "xhigh"}
 
 
@@ -138,7 +139,8 @@ class Profile:
             allowed_settings = ({"temperature", "enable_thinking"},
                                 {"temperature", "enable_thinking", "thinking_budgets"})
         elif alias == "coding":
-            allowed_settings += ({"temperature", "thinking_budgets"}, {"temperature", "structured_tools"})
+            allowed_settings += ({"temperature", "thinking_budgets"}, {"temperature", "structured_tools"},
+                                 {"temperature", "structured_tools", "sampling"})
         if (not isinstance(settings, dict) or settings.keys() not in allowed_settings
                 or ("structured_tools" in settings and settings["structured_tools"] is not True)
                 or (research and settings["enable_thinking"] is not True)
@@ -146,6 +148,9 @@ class Profile:
             raise Rejected("invalid_profile")
         temperature = settings["temperature"]
         if type(temperature) not in (int, float) or not 0 <= temperature <= 2:
+            raise Rejected("invalid_profile")
+        if "sampling" in settings and (settings["sampling"] != FLASH_NEXT_INSTRUCT
+                                       or temperature != 0.7 or total > 12288):
             raise Rejected("invalid_profile")
         if "thinking_budgets" in settings:
             budgets = settings["thinking_budgets"]

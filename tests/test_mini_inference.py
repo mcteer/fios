@@ -6,6 +6,7 @@ from threading import Thread
 import unittest
 
 from agent.inference import NativeCompletion, NativeToolCall, generate_tool_completion, read_completion
+from backend.model_catalog import FLASH_NEXT_INSTRUCT
 from backend.enrollment import Rejected
 
 
@@ -94,12 +95,17 @@ class CompletionTests(unittest.TestCase):
             thread.start()
             try:
                 result, _ = generate_tool_completion(server.server_port, messages, definitions,
-                                                     input_limit=1024, output_limit=128, timeout=2)
+                                                     input_limit=1024, output_limit=128, timeout=2,
+                                                     temperature=0.7, sampling=FLASH_NEXT_INSTRUCT)
             finally:
                 thread.join()
         self.assertEqual(result, NativeCompletion("Done", "stop", ()))
         self.assertEqual(requests[0]["tools"], definitions)
         self.assertEqual(requests[0]["messages"], messages)
+        self.assertEqual({key: requests[0][key] for key in (
+            "temperature", "top_p", "top_k", "min_p", "presence_penalty", "repetition_penalty", "enable_thinking",
+        )}, {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0,
+             "presence_penalty": 1.5, "repetition_penalty": 1.0, "enable_thinking": False})
 
     def test_mlx_vlm_nullable_tool_metadata_is_accepted(self):
         text, _ = self.completion(

@@ -38,3 +38,17 @@ inactive. The default Pi project prompt measured 8,083 input tokens against the 
 input allowance. Before publication, qualify a longer context and structured-tool publication.
 The proposed API IDs are `flash-next-edge-a` and `flash-next-edge-b`. Each restricts admission and
 worker grants to its qualified Studio and requires that worker to report the exact active revision.
+
+## Longer-context candidate
+
+The controller can bind a dedicated coding checker using `--coding-policy-port` and
+`--coding-policy-revision`. Start the independently pinned checker with
+`--variant structured-coding --input-limit 12288`. The ordinary chat checker keeps its
+existing policy binding. The coding checker reviews tool declarations as context and assesses
+requested actions and arguments under the same publication criteria as ordinary chat.
+
+The `flash-next-instruct` sampling setting pins Qwen's documented instruct preset on
+MLX-VLM. A candidate with 12,288 total tokens and 1,024 output tokens needs fresh end-to-end
+qualification. Before promoting it, verify the unmodified Fios harness startup context and
+tool history, fail-closed publication, cancellation, memory bounds and both Studios'
+runtime identities. Update the fx and Pi context limits after the serving profile passes.

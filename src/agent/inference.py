@@ -10,6 +10,7 @@ import time
 
 from backend.enrollment import Rejected
 from backend.job_ledger import integer, usage_counts
+from backend.model_catalog import FLASH_NEXT_INSTRUCT
 
 
 def monitor_trial(budget, *, deadline, sample, quiescent, wait, stop, reap, clock=time.monotonic):
@@ -269,7 +270,7 @@ def generate_tool_completion(port, messages, tools, **settings):
 
 def _mlx_completion(port, messages, *, input_limit, output_limit, timeout, on_first_text=None,
                   temperature=0, local_model=None, on_first_generated=None, measure_only=False, reject_truncated=False,
-                  enable_thinking=False, thinking=None, tools=None, tool_names=None):
+                  enable_thinking=False, thinking=None, tools=None, tool_names=None, sampling=None):
     """Call only the worker's preconfigured loopback endpoint.
 
     The caller must tokenize the pinned template and hold a current grant before
@@ -284,6 +285,11 @@ def _mlx_completion(port, messages, *, input_limit, output_limit, timeout, on_fi
         raise Rejected("invalid")
     request = dict(messages=messages, max_tokens=output_limit, stream=True, temperature=temperature,
                    stream_options={"include_usage": True})
+    if sampling is not None:
+        if sampling != FLASH_NEXT_INSTRUCT or temperature != 0.7 or enable_thinking or thinking is not None:
+            raise Rejected("invalid_sampling")
+        request.update(top_p=0.80, top_k=20, min_p=0.0, presence_penalty=1.5,
+                       repetition_penalty=1.0, enable_thinking=False)
     if tools is not None:
         request["tools"] = tools
     if enable_thinking:

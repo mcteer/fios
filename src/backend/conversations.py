@@ -308,7 +308,7 @@ class ConversationStore:
 
     def submit(self, owner, conversation, incarnation, key, parent, alias, prompt, inventory,
                *, profile=None, tokens=512, deadline=120, inventory_context=None, browser=False, rehearsal=False,
-               transaction=None, web_search=False, thinking=None, coding_request=None, coding_slot=None):
+               transaction=None, web_search=False, thinking=None, coding_request=None, coding_slot=None, coding_api=False, expected_policy=None):
         valid_key(key)
         if coding_slot is not None:
             from .coding_completion import STUDIO_MODELS
@@ -338,6 +338,8 @@ class ConversationStore:
         request_parts = [conversation, parent, alias, prompt, inventory, tokens, deadline]
         if coding_request is not None:
             request_parts.append("structured-coding")
+        if coding_api:
+            request_parts.append("coding-api")
         if coding_slot is not None:
             request_parts.append({"coding_slot": coding_slot})
         if browser:
@@ -378,6 +380,10 @@ class ConversationStore:
                                  case=self.catalog.rehearsal_case(db, candidate, prompt))
                 if candidate is None:
                     raise Rejected("unqualified", 409)
+                if expected_policy is not None and expected_policy != candidate["policy"]:
+                    raise Rejected("model_unavailable", 503)
+                if coding_api:
+                    extra["coding_api"] = True
                 if coding_request is not None and candidate["settings"].get("structured_tools") is not True:
                     raise Rejected("model_tools_unavailable", 503)
                 profile, tokens = candidate["revision"], candidate["output"]

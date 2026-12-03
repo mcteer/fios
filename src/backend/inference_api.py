@@ -222,7 +222,7 @@ class InferenceHandler(BaseHTTPRequestHandler):
             deadline = time.monotonic() + 905
             while time.monotonic() < deadline:
                 ticket = self.call("stream", {"id": conversation, "job": job, "ticket": ticket})["ticket"]
-                turns = self.call("conversation", {"id": conversation})["turns"]
+                turns = self.call("conversation", {"id": conversation, "alias": "coding" if target else alias})["turns"]
                 turn = next((turn for turn in turns if turn["job"] == job), None)
                 if turn is None:
                     raise BridgeError("job_unavailable", 503)
