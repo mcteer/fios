@@ -641,6 +641,21 @@ class InferenceWorker:
         # The runtime validates the exact pinned template and caps. Its stop
         # operation interrupts generation even when the loopback read is blocked.
         # A capped search reply can terminate halfway through a claim or citation.
+        if isinstance(messages, dict):
+            from backend.coding_completion import request
+
+            request(messages)
+            runtime = self.execution_runtime(start)
+            completion, usage = runtime.generate(
+                start["profile"], messages["messages"], input_limit, output_limit, deadline,
+                tools=messages["tools"], preserve_context=True,
+            )
+            return json.dumps({
+                "content": completion.text, "finish_reason": completion.finish_reason,
+                "tool_calls": [{"id": call.id, "type": "function",
+                                "function": {"name": call.name, "arguments": call.arguments}}
+                               for call in completion.tool_calls],
+            }, allow_nan=False), usage, {}
         exact_context = start.get("search_context") or start.get("research_context")
         settings = {"reject_truncated": True, "preserve_context": True} if exact_context else {}
         runtime = self.execution_runtime(start)

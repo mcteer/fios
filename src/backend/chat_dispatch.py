@@ -6,6 +6,7 @@ from datetime import datetime
 import json
 import re
 
+from . import coding_completion
 from .enrollment import Rejected
 from .job_ledger import encoded, integer
 from agent.search_prompt import search_instructions
@@ -80,6 +81,11 @@ class Dispatch:
                                (answer, data["job"]))
                 return {"accepted": True}
 
+            transcript = json.loads(snapshot)
+            if isinstance(transcript, dict):
+                names = coding_completion.request(transcript)
+                coding_completion.result(coding_completion.decode(answer), names)
+
             def authorize_final(db, row):
                 authorize(db, row)
                 if len(self.frames(db, data["job"])) != count:
@@ -89,7 +95,7 @@ class Dispatch:
                 return self.checker(purpose, text, profile["policy"])
 
             self.conversations.publish(data["job"], answer, profile["policy"], check,
-                                       authorize_final, lock=lock, transcript=json.loads(snapshot))
+                                       authorize_final, lock=lock, transcript=transcript)
             return {"accepted": True}
 
         if operation in ("project-options", "project-fit"):
@@ -227,6 +233,11 @@ class Dispatch:
                          (job,)).fetchone()
         if not row:
             raise Rejected("fenced", 409)
+        if db.execute("SELECT 1 FROM content.coding_completions WHERE job=?", (job,)).fetchone():
+            if profile["alias"] != "coding":
+                raise Rejected("invalid_coding_route")
+            coding_completion.request(coding_completion.decode(row["prompt"]))
+            return row["prompt"]
         from .project_generation import current
         project = current(db, job)
         if project:

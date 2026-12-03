@@ -461,7 +461,8 @@ else:
             thinking = RESEARCH_DEFAULT_THINKING
         limits = thinking_settings(self.profile_document, thinking) if thinking is not None else None
         options = {"reasoning": limits[0]} if limits else {}
-        if tools is not None and (self.entry != "mlx_vlm.server" or self.enable_thinking):
+        if tools is not None and (self.entry != "mlx_vlm.server" or not self.profile_document
+                                  or self.profile_document["settings"].get("structured_tools") is not True):
             # This path requires a separately qualified tool-capable template.
             raise Rejected("runtime_tools_unavailable", 409)
         if tools is not None:

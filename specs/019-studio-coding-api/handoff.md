@@ -13,16 +13,20 @@ supported schema. Reject malformed call deltas, duplicate IDs, unmatched results
 unavailable profiles and withheld publication. Return tool calls only after publication succeeds.
 Bearer authentication restricts this interface to the local Pi client. The controller has no tool executor.
 
-- Complete in this increment: the native MLX adapter accepts structured definitions and history, checks the
-  template with tools included, and reconstructs bounded, named calls from a completed native stream.
-  The normal text path keeps its existing tool-call rejection. Portable tests cover native HTTP wire roles,
-  fragmented calls, undeclared calls, invalid arguments, incomplete streams and measured usage.
-- Next implementation: add a structured request and result contract to the controller and private job store.
-  Carry it over the fenced worker protocol, validate tool argument schemas before publication, and expose
-  the checked result through Chat Completions. Extend the existing API tests through the worker with a
-  synthetic read result, then repeat with Pi and the pinned Studio release.
-- Activation dependency: the live catalog has no coding or large-MoE qualification. Studio A has the verified
-  Flash Next weights and a tool-aware template. Archived text and paired rehearsal evidence belongs to
-  separate controllers. Verify the permanent runtime and policy identities, run the tool round-trip and
-  profile qualification, then promote using the operator protocol. A paired reasoning profile also needs
-  a tool-capable paired runtime. The local Pi service is not installed or enabled at this checkpoint.
+- Implemented: Pi's structured requests pass through a separate private conversation owner, existing
+  scheduler grants, input checker, pinned template, worker protocol and publication check. The controller
+  validates tool names, argument shapes and call/result IDs. The model profile carries a distinct
+  `structured_tools` setting and production qualification requires a passing `tool_roundtrip` check.
+- Verified: 82 portable tests ran with six opt-in skips. The enrolled Studio fixture completed a tool call
+  and returned a final answer after consuming the tool result. Installed Pi 1.7.0 also completed a two-turn
+  file read with its default tool declarations against the HTTP facade and a fixture bridge. These checks
+  used synthetic model output.
+- Live rollout: the controller needs the updated native code and the permanent Studio worker needs a
+  signed release and an exact tool-capable profile. Studio A has the verified Flash Next weights and a
+  tool-aware template. The permanent release directory is root-owned and unavailable to the current SSH
+  account. No noninteractive sudo authorization is available. Archived text and paired rehearsal evidence
+  belongs to separate controllers and cannot attest this tool-capable release.
+- After the signed release is available, exercise a real Pi tool round-trip, context refusal, cancellation
+  and publication through the permanent worker and policy. Record the exact passing qualification, promote
+  `coding`, then enable the authenticated loopback service and Pi provider. Paired reasoning remains
+  text-only until the paired runtime has its own structured tool support and qualification.

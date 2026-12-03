@@ -9,21 +9,25 @@ from backend.inference_api import InferenceServer
 
 class Bridge:
     active = False
+    answer = "Published answer"
 
     def __init__(self):
         self.calls = []
 
     def call(self, action, data):
+        assert action.startswith("inference-api-")
+        action = action.removeprefix("inference-api-")
         self.calls.append((action, data))
         return {
-            "catalog": {"aliases": {"coding": {"available": True, "reason": "ready", "output": 512}},
+            "catalog": {"aliases": {"coding": {"available": True, "reason": "ready", "output": 512,
+                                               "structured_tools": True}},
                         "incarnation": "current"},
             "create": {"id": "conversation"},
             "submit": {"job": "job"},
             "stream": {"ticket": "ticket"},
             "conversation": {"turns": [{
                 "job": "job", "state": "running" if self.active else "succeeded",
-                "answer": "Published answer", "usage": {"input": {"kind": "measured", "value": 7},
+                "answer": self.answer, "usage": {"input": {"kind": "measured", "value": 7},
                                                        "output": {"kind": "measured", "value": 3}},
             }]},
             "delete": {},
@@ -94,3 +98,27 @@ class InferenceAPITest(unittest.TestCase):
                     self.assertEqual(response.status, 400)
                     response.read()
         self.assertNotIn("submit", [action for action, _ in bridge.calls])
+
+    def test_structured_tool_call_stream_validates_declared_schema(self):
+        bridge = Bridge()
+        tool = {"type": "function", "function": {"name": "read", "parameters": {
+            "type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"],
+        }}}
+        call = {"id": "call_fixture", "type": "function", "function": {
+            "name": "read", "arguments": '{"path":"fixture.py"}',
+        }}
+        result = {"content": "", "finish_reason": "tool_calls", "tool_calls": [call]}
+        with self.connection(bridge) as client:
+            bridge.answer = json.dumps(result)
+            with self.request(client, stream=True, tools=[tool]) as response:
+                self.assertEqual(response.status, 200)
+                event_stream = response.read().decode()
+                self.assertIn('"id": "call_fixture"', event_stream)
+                self.assertIn('"finish_reason": "tool_calls"', event_stream)
+            call["function"]["arguments"] = '{"path":7}'
+            bridge.answer = json.dumps(result)
+            with self.request(client, tools=[tool]) as response:
+                self.assertEqual(response.status, 502)
+                self.assertEqual(json.load(response)["error"]["code"], "invalid_coding_result")
+        submitted = [data for action, data in bridge.calls if action == "submit"]
+        self.assertEqual(submitted[0]["coding_request"]["tools"], [tool])

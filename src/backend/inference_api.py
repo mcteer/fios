@@ -11,7 +11,9 @@ from select import select
 from threading import BoundedSemaphore
 import time
 
+from . import coding_completion
 from .chat_bridge import BridgeError, ChatBridge
+from .enrollment import Rejected
 
 ALIASES = ("coding", "paired-coding", "large-moe")
 ACTIVE = {"active", "queued", "preparing", "running"}
@@ -22,7 +24,7 @@ def completion_request(body):
     options = body.get("stream_options", {}) if isinstance(body, dict) else None
     if (not isinstance(body, dict)
             or body.keys() - {"model", "messages", "stream", "stream_options", "store",
-                              "max_tokens", "max_completion_tokens"}
+                              "max_tokens", "max_completion_tokens", "tools"}
             or type(body.get("stream", False)) is not bool
             or not isinstance(options, dict) or options.keys() - {"include_usage"}
             or type(options.get("include_usage", False)) is not bool):
@@ -32,10 +34,17 @@ def completion_request(body):
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages or len(messages) > 128:
         raise BridgeError("invalid_messages", 400)
+    structured = "tools" in body
+    if structured and body["model"] != "coding":
+        raise BridgeError("model_tools_unavailable", 400)
+    fields = {"role", "content"}
+    if structured:
+        fields.update({"tool_calls", "tool_call_id"})
     normalized = []
     for message in messages:
-        if (not isinstance(message, dict) or message.keys() != {"role", "content"}
-                or message["role"] not in ("system", "developer", "user", "assistant")):
+        if (not isinstance(message, dict) or message.keys() - fields
+                or not {"role", "content"} <= message.keys()
+                or message["role"] not in ("system", "developer", "user", "assistant", "tool")):
             raise BridgeError("invalid_messages", 400)
         content = message["content"]
         if isinstance(content, list) and content and all(
@@ -43,18 +52,26 @@ def completion_request(body):
             and part["type"] == "text" and isinstance(part["text"], str) for part in content
         ):
             content = "".join(part["text"] for part in content)
-        if not isinstance(content, str) or "\0" in content:
+        if not (structured and content is None and "tool_calls" in message) and (
+            not isinstance(content, str) or "\0" in content
+        ):
             raise BridgeError("invalid_messages", 400)
-        normalized.append({"role": message["role"], "content": content})
+        role = "system" if structured and message["role"] == "developer" else message["role"]
+        normalized.append({**message, "role": role, "content": content})
     messages = normalized
-    if messages[-1]["role"] != "user" or not messages[-1]["content"].strip():
+    if not structured and (any(item["role"] == "tool" for item in messages)
+                           or messages[-1]["role"] != "user" or not messages[-1]["content"].strip()):
         raise BridgeError("invalid_messages", 400)
-    # The native dispatcher accepts a text prompt. Encode message boundaries
-    # explicitly while keeping native system and publication policies in force.
-    prompt = messages[0]["content"] if len(messages) == 1 else (
-        "Respond to the final user message in this conversation transcript:\n"
-        + json.dumps(messages, ensure_ascii=True)
-    )
+    payload = None
+    if structured:
+        payload = {"messages": messages, "tools": body["tools"]}
+        coding_completion.request(payload)
+        prompt = ""
+    else:
+        prompt = messages[0]["content"] if len(messages) == 1 else (
+            "Respond to the final user message in this conversation transcript:\n"
+            + json.dumps(messages, ensure_ascii=True)
+        )
     prompt.encode("utf-8")
     limits = [body[key] for key in ("max_tokens", "max_completion_tokens") if key in body]
     if (len(limits) > 1 or any(type(limit) is not int or limit < 1 for limit in limits)
@@ -62,7 +79,7 @@ def completion_request(body):
         raise BridgeError("unsupported_request", 400)
     return body["model"], prompt, body.get("stream", False), options.get("include_usage", False), (
         limits[0] if limits else None
-    )
+    ), payload
 
 
 class InferenceServer(ThreadingHTTPServer):
@@ -131,11 +148,14 @@ class InferenceHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.route("POST")
 
+    def call(self, action, data):
+        return self.server.bridge.call("inference-api-" + action, data)
+
     def route(self, method):
         try:
             self.authorized()
             if method == "GET" and self.path == "/v1/models":
-                catalog = self.server.bridge.call("catalog", {})
+                catalog = self.call("catalog", {})
                 self.reply(200, {"object": "list", "data": [
                     {"id": alias, "object": "model", "owned_by": "fios", "created": 0}
                     for alias in ALIASES if catalog["aliases"].get(alias, {}).get("available")
@@ -151,7 +171,9 @@ class InferenceHandler(BaseHTTPRequestHandler):
                 if self.headers.get_content_type() != "application/json":
                     raise BridgeError("invalid_content_type", 415)
                 try:
-                    request = completion_request(json.loads(self.rfile.read(length)))
+                    request = completion_request(coding_completion.decode(self.rfile.read(length)))
+                except Rejected as error:
+                    raise BridgeError(error.reason, error.status) from None
                 except (ValueError, RecursionError) as error:
                     if isinstance(error, BridgeError):
                         raise
@@ -168,15 +190,16 @@ class InferenceHandler(BaseHTTPRequestHandler):
         data = payload if isinstance(payload, str) else json.dumps(payload)
         self.wfile.write(b"data: " + data.encode() + b"\n\n")
 
-    def complete(self, alias, prompt, stream, include_usage, limit):
-        bridge = self.server.bridge
-        catalog = bridge.call("catalog", {})
+    def complete(self, alias, prompt, stream, include_usage, limit, payload):
+        catalog = self.call("catalog", {})
         entry = catalog["aliases"].get(alias, {})
         if entry.get("reason") != "ready":
             raise BridgeError("model_unavailable", 503)
+        if payload is not None and entry.get("structured_tools") is not True:
+            raise BridgeError("model_tools_unavailable", 503)
         if limit is not None and (entry.get("output") is None or limit < entry["output"]):
             raise BridgeError("unsupported_output_limit", 400)
-        conversation = bridge.call("create", {"key": secrets.token_hex(16)})["id"]
+        conversation = self.call("create", {"key": secrets.token_hex(16)})["id"]
         job = None
         terminal = False
         started = False
@@ -188,15 +211,16 @@ class InferenceHandler(BaseHTTPRequestHandler):
             ]})
 
         try:
-            job = bridge.call("submit", {
+            job = self.call("submit", {
                 "id": conversation, "key": secrets.token_hex(16), "incarnation": catalog["incarnation"],
                 "parent": None, "alias": alias, "prompt": prompt, "inventory": False,
+                **({"coding_request": payload} if payload is not None else {}),
             })["job"]
             ticket = None
             deadline = time.monotonic() + 905
             while time.monotonic() < deadline:
-                ticket = bridge.call("stream", {"id": conversation, "job": job, "ticket": ticket})["ticket"]
-                turns = bridge.call("conversation", {"id": conversation})["turns"]
+                ticket = self.call("stream", {"id": conversation, "job": job, "ticket": ticket})["ticket"]
+                turns = self.call("conversation", {"id": conversation})["turns"]
                 turn = next((turn for turn in turns if turn["job"] == job), None)
                 if turn is None:
                     raise BridgeError("job_unavailable", 503)
@@ -218,6 +242,17 @@ class InferenceHandler(BaseHTTPRequestHandler):
                     return
             else:
                 raise BridgeError("completion_timeout", 504)
+            answer = turn["answer"]
+            calls = []
+            finish = "stop"
+            if payload is not None:
+                try:
+                    result = coding_completion.result(
+                        coding_completion.decode(answer), coding_completion.request(payload)
+                    )
+                except Rejected:
+                    raise BridgeError("invalid_coding_result", 502) from None
+                answer, calls, finish = result["content"], result["tool_calls"], result["finish_reason"]
             usage = turn.get("usage") or {}
             counts = {}
             measured = {
@@ -233,16 +268,19 @@ class InferenceHandler(BaseHTTPRequestHandler):
                     self.headers_for(200, "text/event-stream")
                     started = True
                     chunk({"role": "assistant"})
-                for offset in range(0, len(turn["answer"]), 1024):
-                    chunk({"content": turn["answer"][offset:offset + 1024]})
-                chunk({}, "stop")
+                for offset in range(0, len(answer), 1024):
+                    chunk({"content": answer[offset:offset + 1024]})
+                if calls:
+                    chunk({"tool_calls": [{"index": index, **call} for index, call in enumerate(calls)]})
+                chunk({}, finish)
                 if include_usage and counts:
                     self.event({**identity, "object": "chat.completion.chunk", "choices": [], "usage": counts})
                 self.event("[DONE]")
             else:
                 response = {**identity, "object": "chat.completion", "choices": [{
-                    "index": 0, "message": {"role": "assistant", "content": turn["answer"]},
-                    "finish_reason": "stop",
+                    "index": 0, "message": {"role": "assistant", "content": answer or None,
+                                            **({"tool_calls": calls} if calls else {})},
+                    "finish_reason": finish,
                 }]}
                 if counts:
                     response["usage"] = counts
@@ -258,7 +296,7 @@ class InferenceHandler(BaseHTTPRequestHandler):
 
     def cleanup(self, action, data):
         try:
-            self.server.bridge.call(action, data)
+            self.call(action, data)
         except BridgeError:
             # The native attachment deadline still fences abandoned jobs.
             pass

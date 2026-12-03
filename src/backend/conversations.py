@@ -55,6 +55,9 @@ CREATE TABLE IF NOT EXISTS content.turns (
     state TEXT NOT NULL, UNIQUE(owner, incarnation, request_key)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS content.one_active_turn ON turns(conversation) WHERE state='active';
+CREATE TABLE IF NOT EXISTS content.coding_completions (
+    job TEXT PRIMARY KEY REFERENCES turns(job)
+);
 CREATE TABLE IF NOT EXISTS content.inventory_context (
     job TEXT PRIMARY KEY REFERENCES turns(job), text TEXT NOT NULL
 );
@@ -305,8 +308,15 @@ class ConversationStore:
 
     def submit(self, owner, conversation, incarnation, key, parent, alias, prompt, inventory,
                *, profile=None, tokens=512, deadline=120, inventory_context=None, browser=False, rehearsal=False,
-               transaction=None, web_search=False, thinking=None):
+               transaction=None, web_search=False, thinking=None, coding_request=None):
         valid_key(key)
+        if coding_request is not None:
+            if alias != "coding" or parent is not None or inventory or web_search or rehearsal:
+                raise Rejected("invalid_coding_route")
+            from .coding_completion import request
+
+            request(coding_request)
+            prompt = encoded(coding_request)
         if parent is not None:
             identifier(parent)
         if alias not in ALIASES or type(inventory) is not bool:
@@ -317,9 +327,11 @@ class ConversationStore:
             size = len(prompt.encode("utf-8"))
         except UnicodeError as error:
             raise Rejected("invalid") from error
-        if size > PROMPT_BYTES:
+        if size > (64 * 1024 if coding_request is not None else PROMPT_BYTES):
             raise Rejected("too_large", 413)
         request_parts = [conversation, parent, alias, prompt, inventory, tokens, deadline]
+        if coding_request is not None:
+            request_parts.append("structured-coding")
         if browser:
             request_parts.append("rehearsal" if rehearsal else "browser")
         if thinking is not None:
@@ -358,6 +370,8 @@ class ConversationStore:
                                  case=self.catalog.rehearsal_case(db, candidate, prompt))
                 if candidate is None:
                     raise Rejected("unqualified", 409)
+                if coding_request is not None and candidate["settings"].get("structured_tools") is not True:
+                    raise Rejected("model_tools_unavailable", 503)
                 profile, tokens = candidate["revision"], candidate["output"]
                 if alias == LARGE_ALIAS:
                     deadline = LARGE_DEADLINE
@@ -377,6 +391,8 @@ class ConversationStore:
                            (receipt["id"], self.jobs.wall() + 15))
             db.execute("INSERT INTO content.turns VALUES (?,?,?,?,?,?,?,?,'active')",
                        (receipt["id"], conversation, owner, incarnation, key, digest, prompt, reserve))
+            if coding_request is not None:
+                db.execute("INSERT INTO content.coding_completions VALUES (?)", (receipt["id"],))
             if inventory:
                 db.execute("INSERT INTO content.inventory_context VALUES (?,?)",
                            (receipt["id"], inventory_context))
@@ -445,7 +461,8 @@ class ConversationStore:
         db.execute("DELETE FROM content.search_evidence WHERE job IN "
                    "(SELECT job FROM content.turns WHERE conversation=?)", (conversation,))
         db.execute("DELETE FROM content.search_attempts WHERE conversation=?", (conversation,))
-        for table in ("segments", "draft_frames", "inventory_context", "pending_titles", "prompt_snapshots"):
+        for table in ("segments", "draft_frames", "inventory_context", "pending_titles", "prompt_snapshots",
+                      "coding_completions"):
             db.execute(f"DELETE FROM content.{table} WHERE job IN "
                        "(SELECT job FROM content.turns WHERE conversation=?)", (conversation,))
         db.execute("UPDATE content.turns SET prompt='',reserved=0,state='deleted' "

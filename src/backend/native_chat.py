@@ -81,7 +81,7 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
 
     from .search_service import TRIAL_OWNER
     from .research_qualification import TRIAL_OWNER as RESEARCH_TRIAL_OWNER
-    owner = (RESEARCH_TRIAL_OWNER if research_trial else TRIAL_OWNER if search_trial else
+    browser_owner = (RESEARCH_TRIAL_OWNER if research_trial else TRIAL_OWNER if search_trial else
              "local-moe-rehearsal" if rehearsal else OWNER)
     projects = None if rehearsal or search_trial or research_trial else ProjectStore(store)
     generation = None if projects is None else ProjectGeneration(projects, scheduler)
@@ -90,6 +90,15 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
         lambda: scheduler.dispatch.policy_revision)
 
     def action_result(action, data):
+        owner = browser_owner
+        inference_api = isinstance(action, str) and action.startswith("inference-api-")
+        if inference_api:
+            action = action.removeprefix("inference-api-")
+            if (rehearsal or search_trial or research_trial
+                    or action not in {"catalog", "create", "submit", "stream", "conversation", "stop", "delete"}
+                    or {"project", "attachment", "source"} & data.keys()):
+                raise Rejected("route", 404)
+            owner = "local-inference-api"
         fields = {
             "archived": ("before",), "archive": ("id",), "unarchive": ("id",),
             "catalog": (), "pair-status": (), "history": ("before",), "conversation": ("id",),
@@ -111,7 +120,7 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
         project_action = isinstance(action, str) and action.startswith("project-")
         if project_action and projects is None:
             raise Rejected("route", 404)
-        optional = {"conversation": {"before"}, "submit": {"attachment", "source", "thinking"}, "create": {"project"}}
+        optional = {"conversation": {"before"}, "submit": {"attachment", "source", "thinking", "coding_request"}, "create": {"project"}}
         if not project_action and (not isinstance(action, str) or action not in fields
                                    or data.keys() - optional.get(action, set()) != set(fields[action])):
             raise Rejected("invalid")
@@ -207,6 +216,8 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
                     aliases[alias] = dict(available=available, revision=revision, reason=reason)
                     if available:
                         aliases[alias]["output"] = item["output"]
+                        if item["settings"].get("structured_tools") is True:
+                            aliases[alias]["structured_tools"] = True
                     if available and item["settings"].get("thinking_budgets"):
                         aliases[alias]["thinking"] = list(item["settings"]["thinking_budgets"])
                     if search is not None and not rehearsal:
@@ -267,6 +278,9 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
         if data["inventory"] and inventory is not None:
             context = json.dumps(inventory(), allow_nan=False, separators=(",", ":"))
         prompt = data["prompt"]
+        if "coding_request" in data and (not inference_api or "thinking" in data
+                                         or data["coding_request"] is None):
+            raise Rejected("invalid_coding_request")
         if "attachment" in data:
             attachment = data["attachment"]
             if (not isinstance(prompt, str) or not prompt.strip() or type(attachment) is not str
@@ -300,13 +314,14 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
                                     rehearsal=rehearsal, transaction=db, thinking=data.get("thinking"))
         return store.submit(owner, data["id"], data["incarnation"], data["key"], data["parent"],
                             data["alias"], prompt, data["inventory"], inventory_context=context,
-                            browser=True, rehearsal=rehearsal, thinking=data.get("thinking"))
+                            browser=True, rehearsal=rehearsal, thinking=data.get("thinking"),
+                            coding_request=data.get("coding_request"))
 
     def upload_reference(project, receive):
         staging = scheduler.art_references
         if projects is None or staging is None:
             raise Rejected("art_unavailable", 503)
-        return staging.stage(owner, identifier(project), receive())
+        return staging.stage(browser_owner, identifier(project), receive())
 
     return protected_handler("/v1/chat", secret, REQUEST_LIMIT, action_result, upload_reference=upload_reference)
 

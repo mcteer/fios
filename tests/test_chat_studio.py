@@ -92,7 +92,7 @@ class StudioChatTests(EnrolledStudioFixture, unittest.TestCase):
         profile = Profile.parse(dict(alias="coding", host_class="m3-ultra-studio",
                                      artifact="a"*64, engine="b"*64, template="c"*64,
                                      policy="d"*64, evaluation="e"*64, license="Apache-2.0",
-                                     context=4096, output=128, settings={"temperature": 0}))
+                                     context=4096, output=128, settings={"temperature": 0, "structured_tools": True}))
         for slot in self.clients:
             self.catalog.record(profile, dict(slot=slot, peak_bytes=1000, passed=True, synthetic=True))
         self.catalog.change("coding", None, profile.revision, synthetic=True)
@@ -764,6 +764,59 @@ class StudioChatTests(EnrolledStudioFixture, unittest.TestCase):
         self.assertTrue(evaluate(TASKS[0], thread["turns"][0]["answer"]))
         worker.step()
         self.assertEqual(self.jobs.get("owner", self.job)["slots"], [])
+
+    def test_structured_coding_round_trip_on_enrolled_worker(self):
+        from agent.inference import NativeCompletion, NativeToolCall
+
+        self.scheduler.cancel("owner", self.job)
+        case = self
+        calls = [{"id": "call_read", "type": "function", "function": {
+            "name": "read", "arguments": '{"path":"fixture.py"}',
+        }}]
+        tools = [{"type": "function", "function": {"name": "read", "parameters": {
+            "type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"],
+        }}}]
+
+        class Runtime:
+            def generate(self, _revision, messages, _input, _output, _deadline, **options):
+                case.runtime_active = True
+                case.assertEqual(options, {"tools": tools, "preserve_context": True})
+                if messages[-1]["role"] == "tool":
+                    case.assertEqual(messages[-1]["content"], "value = 3")
+                    return NativeCompletion("The value is 3.", "stop", ()), {}
+                call = NativeToolCall("call_read", "read", '{"path":"fixture.py"}')
+                return NativeCompletion("", "tool_calls", (call,)), {}
+
+            def stop(self):
+                case.runtime_active = False
+
+            def quiescent(self):
+                return not case.runtime_active
+
+        sequence = iter(range(1, 20))
+        worker = InferenceWorker(lambda op, data: self.call("studio-a", "jobs", op, data),
+                                 lambda op, data: self.call("studio-a", "inference", op, data),
+                                 lambda _revision: self.capacity(next(sequence)), Runtime())
+
+        def run(key, messages):
+            conversation = self.store.create("owner", key)
+            job = self.store.submit("owner", conversation, self.jobs.context(), key, None, "coding", "", False,
+                                    coding_request={"messages": messages, "tools": tools})["job"]
+            worker.step()
+            self.assertEqual(self.jobs.get("owner", job)["state"], "succeeded")
+            published = self.store.read("owner", conversation, "d" * 64)["turns"][0]["answer"]
+            worker.step()
+            self.store.delete("owner", conversation)
+            return json.loads(published)
+
+        messages = [{"role": "user", "content": "Read fixture.py."}]
+        self.assertEqual(run("first-call", messages), {"content": "", "finish_reason": "tool_calls",
+                                                       "tool_calls": calls})
+        messages += [{"role": "assistant", "content": None, "tool_calls": calls},
+                     {"role": "tool", "tool_call_id": "call_read", "content": "value = 3"}]
+        self.assertEqual(run("follow-up", messages), {"content": "The value is 3.", "finish_reason": "stop",
+                                                      "tool_calls": []})
+        self.assertFalse(self.policy_violation)
 
     def test_art_admission_requires_qualified_idle_studio_with_fresh_headroom(self):
         from types import SimpleNamespace

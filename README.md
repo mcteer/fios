@@ -198,9 +198,10 @@ PYTHONPATH=src python -m backend.inference_api --port 8751 \
   --bridge-port 8744 --bridge-key .fios/installed-chat/chat-bridge.key
 ```
 
-Use `http://127.0.0.1:8751/v1` with an OpenAI Chat Completions client. For Pi, select the
-`openai-completions` provider type and use `--no-tools`. Requests can stream the published answer
-and any reported usage. The native scheduler and publication policy govern each completion.
-Requests use temporary native conversations that the API deletes after completion or cancellation.
-A request for an inactive or unavailable alias returns HTTP 503. Native tool calls and
-per-request sampling controls require additional runtime support.
+Use `http://127.0.0.1:8751/v1` with Pi's `openai-completions` provider. The `coding` alias accepts
+function tools when the active profile has passed the structured tool round-trip qualification.
+Pi executes tools under its own permissions. Use `--no-tools` for text-only profiles.
+Requests stream published text or validated tool calls and any measured usage. The scheduler and
+publication policy govern each completion. The API uses its own private conversation owner and
+deletes temporary conversations after completion or cancellation. An inactive or unavailable alias
+returns HTTP 503.

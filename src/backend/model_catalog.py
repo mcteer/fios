@@ -138,8 +138,9 @@ class Profile:
             allowed_settings = ({"temperature", "enable_thinking"},
                                 {"temperature", "enable_thinking", "thinking_budgets"})
         elif alias == "coding":
-            allowed_settings += ({"temperature", "thinking_budgets"},)
+            allowed_settings += ({"temperature", "thinking_budgets"}, {"temperature", "structured_tools"})
         if (not isinstance(settings, dict) or settings.keys() not in allowed_settings
+                or ("structured_tools" in settings and settings["structured_tools"] is not True)
                 or (research and settings["enable_thinking"] is not True)
                 or ("no_thinking" in settings and type(settings["no_thinking"]) is not bool)):
             raise Rejected("invalid_profile")
@@ -731,6 +732,8 @@ class Catalog:
         fields = set(matches) | {"host_build", "cold_trials", "warm_trials",
                                  "latency_limit_ms", "worst_latency_ms", "checks"}
         checks = {"quality", "publication", "context", "cancellation", "cleanup", "license", "rollback"}
+        if manifest["settings"].get("structured_tools"):
+            checks.add("tool_roundtrip")
         if (not isinstance(report, dict) or report.keys() != fields
                 or any(report[key] != manifest[field] for key, field in matches.items())
                 or not isinstance(report["host_build"], str)
