@@ -94,3 +94,26 @@ inference deadline. Requalify the exact policy digest before deployment.
 - [fx configuration and loop settings](https://fx.sh/docs/configure-fx/configuration)
 - [Pi compaction](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/compaction.md)
 - [Pi extension events](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)
+
+## Signed rollout handoff
+
+Both enrolled Studio workers passed isolated qualification for profile
+`b581f35f0ad39d2b86f0486d438c7c5327be003a19677e3173a96a073de8e5d0`.
+Each ran one cold and five warm measurements near the 14,336-token input ceiling,
+reached the 2,048-token output cap, passed two coding controls and a structured read
+round trip through the publication checker, and released its worker hold on cancellation.
+Peak footprints were 120.44 GB on Studio A and 120.45 GB on Studio B. The versioned
+16,384-token checker passed 19 controls, including the normal fx transcript and
+credential-read denial. A first Studio B trial encountered a transient worker
+failure. Its subsequent diagnostic and full qualification passed.
+
+The signed native release implements the server-side settings and uses per-release
+worker configurations. The local rollout script validated both qualification reports,
+host readiness, and the expected signed predecessors. Its next operation requires
+interactive sudo on fios-core and both Studios. Run it from the regular fios-core
+shell at `.fios/pi-coding-qualified-rollout/rollout`. The bundle includes signed
+rollback manifests and retains each active predecessor artifact. After activation
+the script synchronizes verified limits and runs one file-read check for each
+harness and Studio combination. Live client limits and routing still depend on that
+activation. The effective Pi compaction settings after activation reserve 3,072
+tokens and retain up to 3,072 tokens of recent history.
