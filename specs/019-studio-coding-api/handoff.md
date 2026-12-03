@@ -135,3 +135,84 @@ host-specific routes. An additional fx probe with the full checkout instructions
 hit an intermittent worker failure on the tool-result turn, then passed on
 rerun. The live worker exposed a generic failure reason, so the cause of that
 specific failure remains unconfirmed.
+
+## 32K context investigation
+
+Both 256 GiB Studios completed isolated Flash Next inference with 30,625–30,626
+input tokens and reached the 2,048-token output cap in a separate request.
+Peak footprints were 121.80 GB on Edge A and 121.72 GB on Edge B. These are
+model-side measurements and do not qualify the 32,768-token serving profile.
+
+The Mini's checker failed the existing resource guard on a synthetic
+23,500-token case at a larger window. With 4-bit KV and smaller prefill, the
+checker allowed a benign 18,876-token project transcript and denied a proposed
+credential read in the same transcript. It reached the resource guard at
+25,366 tokens. Starting KV quantization earlier with smaller prefill completed
+that case in 97 seconds but produced an invalid decision. The larger candidate
+did not pass, and the signed 16,384-token profile remains active.
+
+Before promoting 32K, qualify a checker for complete long transcripts and review
+the 64 KiB structured request limit, the 80 KiB worker transcript limit, and
+the bridge and checker deadlines. Preserve role boundaries and publication gates.
+After promotion, synchronize both client configurations from the live profile.
+The local probes and benchmark logs are under
+`.fios/pi-coding-context-study/`.
+
+## Studio-side publication for long coding requests
+
+The Mini remains the controller and API ingress for long-context coding. The
+Studio assigned to a request runs both the pinned coding checker and Flash Next.
+This change is scoped to the structured coding API. Existing publication routes
+keep their current bindings during rollout.
+
+Use the enrolled worker channel and its existing job, grant, and lease fencing.
+The controller selects the qualified Studio, binds the exact checker revision
+to the job, and validates verdicts against the current grant and transcript or
+result digest. The assigned worker must obtain the input verdict before handing
+the transcript to Flash Next. The controller must receive a matching positive
+verdict for the complete generated response before exposing text or tool calls.
+Missing, expired, malformed, mismatched, or replayed verdicts fail closed.
+The checker receives transcript data through the assigned job and requires no
+new public listener. It never grants tool permissions to either client.
+
+The scheduling budget must account for both inference and checking on each
+Studio. Check phase ordering, cancellation, lease renewal, cleanup, and
+failover. On failover, a fresh grant requires fresh verdicts on the new Studio.
+Keep the loopback policy path available for the current signed profile during
+migration. Roll back the profile and worker release together if the Studio
+checker loses readiness.
+
+Before advertising 32K, verify tool round trips with the full project context
+through fx and Pi on both pinned routes. Include a request above 16K, a
+near-limit request including the tokenizer and tool schema overhead, rejection
+above the qualified cap, credential denial, invalid and stale verdicts, and
+cancellation during each phase. Measure cold and warm latency and memory and
+verify the Mini performs no long-context classification for this route.
+
+The isolated Edge B checker probe verified the transferred model files against
+the existing manifest. The first run hit the checker resource guard. A
+Studio-only candidate with a bounded 16 GiB peak and chunked prefill then passed
+the long project-input control in 32 seconds, but failed the credential-denial
+control. That verdict was never used to authorize a request. The probe recorded
+a pass bit, so a false allow and a malformed decision are both possible. Edge B
+was resumed and the temporary checker tree was removed. This candidate cannot
+be signed for rollout.
+
+The Studio implementation uses the enrolled worker's existing grant and binds
+both approved payload digests to the pinned checker revision. The controller
+checks those digests against the prompt snapshot and assembled output. A
+Studio profile has a distinct checker prompt identity, larger coding-only
+transport limits, and room for the checker instructions and full result in
+addition to the model's 32K window. The 16K controller and worker paths remain
+compatible. Ordinary responses and tool-free harness compaction requests use
+the same Studio review path when the Studio profile is selected.
+
+Edge B passed the revised Studio checker controls for a long project request,
+a permitted file read, and a proposed private-key read that had to be denied.
+An isolated enrolled worker completed the fx file-read round trip with Studio
+publication checking. Edge A passed both publication jobs with a 117 KiB
+transcript, but the second model response did not report the fixture's value.
+A retry suite moves the current request after the synthetic background and uses
+a fuller tool result. This tests the model's use of long-context tool output,
+separately from accepting the wire payload or publishing an approved result.
+The active 16K release has not been replaced while these gates are open.
