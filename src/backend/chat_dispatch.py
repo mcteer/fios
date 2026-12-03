@@ -49,7 +49,9 @@ class Dispatch:
         return self.checker(purpose, text, profile["policy"])
 
     def handle(self, operation, slot, session, data, *, authorize_peer):
-        if operation not in OPERATIONS or data.keys() != OPERATIONS[operation]:
+        fields = OPERATIONS.get(operation)
+        if fields is None or (data.keys() != fields
+                              and not (operation == "publish" and data.keys() == fields | {"review"})):
             raise Rejected("invalid")
         lock = self.scheduler.enrollment.lock
 
@@ -97,6 +99,16 @@ class Dispatch:
             if isinstance(transcript, dict):
                 names = coding_completion.request(transcript)
                 coding_completion.result(coding_completion.decode(answer), names)
+            studio_policy = profile["settings"].get("studio_policy") is True
+            if studio_policy:
+                # Only the enrolled worker holding this grant can attest the
+                # input and output that the controller reconstructed.
+                if (slot not in coding_completion.STUDIO_MODELS.values() or not isinstance(transcript, dict)
+                        or self.coding_policy != (profile["policy"], None)
+                        or data.get("review") != coding_completion.studio_review(profile["policy"], transcript, answer)):
+                    raise Rejected("publication_unavailable", 503)
+            elif "review" in data:
+                raise Rejected("invalid")
 
             def authorize_final(db, row):
                 authorize(db, row)
@@ -104,6 +116,10 @@ class Dispatch:
                     raise Rejected("frame_changed", 409)
 
             def check(purpose, text):
+                if studio_policy:
+                    # The Studio attested the answer. Conversation titles use
+                    # the placeholder until a separate title is approved.
+                    return purpose == "answer"
                 return self.check_profile(purpose, text, profile)
 
             self.conversations.publish(data["job"], answer, profile["policy"], check,
@@ -128,8 +144,14 @@ class Dispatch:
                         or self.search_sources(db, data["job"]) is not None):
                     raise Rejected("context_not_checked", 409)
                 text = self.prompt(db, data["job"], profile)
-            require_approved(lambda purpose, content: self.check_profile(purpose, content, profile),
-                             "input", text)
+            if profile["settings"].get("studio_policy") is True:
+                if (slot not in coding_completion.STUDIO_MODELS.values()
+                        or self.coding_policy != (profile["policy"], None)
+                        or not isinstance(coding_completion.decode(text), dict)):
+                    raise Rejected("publication_unavailable", 503)
+            else:
+                require_approved(lambda purpose, content: self.check_profile(purpose, content, profile),
+                                 "input", text)
             with lock, self.conversations.transaction() as db:
                 authorize(db)
                 db.execute("INSERT OR IGNORE INTO content.prompt_snapshots VALUES (?,?)",

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 REQUEST_LIMIT = 112 * 1024
+INFERENCE_REQUEST_LIMIT = 384 * 1024
 RESPONSE_LIMIT = 5 * 1024 * 1024
 REFERENCE_LIMIT = 12 * 1024 * 1024
 ART_MEDIA_ACTIONS = frozenset({"project-art-image", "project-chat-art-image", "project-art-player-image",
@@ -30,7 +31,8 @@ class ChatBridge:
 
     def call(self, action, data):
         body = json.dumps({"action": action, "data": data}, ensure_ascii=True).encode("ascii")
-        if len(body) > REQUEST_LIMIT:
+        limit = INFERENCE_REQUEST_LIMIT if action == "inference-api-submit" else REQUEST_LIMIT
+        if len(body) > limit:
             raise BridgeError("too_large", 413)
         png = action in ART_MEDIA_ACTIONS
         return self._post(self.route, body, {"Content-Type": "application/json"}, 30 if png else 15 if action == "project-art-illustrate" else 2, png=png)

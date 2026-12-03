@@ -68,7 +68,7 @@ def worker_call(path, operation, data, verify_peer):
 
 
 def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, search=None, search_trial=False, research_trial=False):
-    from .chat_bridge import REQUEST_LIMIT
+    from .chat_bridge import INFERENCE_REQUEST_LIMIT, REQUEST_LIMIT
     from .job_ledger import identifier
     from .job_protocol import OWNER
     from .model_catalog import ALIASES, LARGE_ALIAS
@@ -221,6 +221,8 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
                         aliases[alias]["output"] = item["output"]
                         if item["settings"].get("structured_tools") is True:
                             aliases[alias]["structured_tools"] = True
+                        if inference_api and item["settings"].get("studio_policy") is True:
+                            aliases[alias]["studio_policy"] = True
                     if available and item["settings"].get("thinking_budgets"):
                         aliases[alias]["thinking"] = list(item["settings"]["thinking_budgets"])
                     if search is not None and not rehearsal:
@@ -350,7 +352,8 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
             raise Rejected("art_unavailable", 503)
         return staging.stage(browser_owner, identifier(project), receive())
 
-    return protected_handler("/v1/chat", secret, REQUEST_LIMIT, action_result, upload_reference=upload_reference)
+    return protected_handler("/v1/chat", secret, REQUEST_LIMIT, action_result, upload_reference=upload_reference,
+                             inference_bound=INFERENCE_REQUEST_LIMIT)
 
 
 def operations_handler(scheduler, secret):
@@ -365,7 +368,7 @@ def operations_handler(scheduler, secret):
     return protected_handler("/v1/operations", secret, FRAME_LIMIT, action_result)
 
 
-def protected_handler(route, secret, bound, action_result, *, upload_reference=None):
+def protected_handler(route, secret, bound, action_result, *, upload_reference=None, inference_bound=None):
     from hmac import compare_digest
     import re
     import time
@@ -393,7 +396,7 @@ def protected_handler(route, secret, bound, action_result, *, upload_reference=N
                     or headers.get_all("Content-Type", []) != [content_type]):
                 raise Rejected("framing")
             size = int(sizes[0])
-            if size > (REFERENCE_LIMIT if reference else bound):
+            if size > (REFERENCE_LIMIT if reference else inference_bound or bound):
                 raise Rejected("size", 413)
             if reference:
                 projects = headers.get_all("X-Art-Project", [])
@@ -405,6 +408,8 @@ def protected_handler(route, secret, bound, action_result, *, upload_reference=N
             request = json_object(read_exact(connection, remainder, size, deadline))
             if request.keys() != {"action", "data"} or not isinstance(request["data"], dict):
                 raise Rejected("invalid")
+            if size > bound and request["action"] != "inference-api-submit":
+                raise Rejected("size", 413)
             if route == "/v1/chat" and request["action"] in ART_MEDIA_ACTIONS:
                 deadline = time.monotonic() + 30
             elif route == "/v1/chat" and request["action"] == "project-art-illustrate":

@@ -333,7 +333,9 @@ class ConversationStore:
             size = len(prompt.encode("utf-8"))
         except UnicodeError as error:
             raise Rejected("invalid") from error
-        if size > (64 * 1024 if coding_request is not None else PROMPT_BYTES):
+        from .coding_completion import STUDIO_REQUEST_BYTES
+
+        if size > (STUDIO_REQUEST_BYTES if coding_request is not None else PROMPT_BYTES):
             raise Rejected("too_large", 413)
         request_parts = [conversation, parent, alias, prompt, inventory, tokens, deadline]
         if coding_request is not None:
@@ -387,6 +389,10 @@ class ConversationStore:
                     deadline = max(deadline, 360)
                 if coding_request is not None and candidate["settings"].get("structured_tools") is not True:
                     raise Rejected("model_tools_unavailable", 503)
+                if coding_request is not None and size > 64 * 1024 and candidate["settings"].get("studio_policy") is not True:
+                    raise Rejected("too_large", 413)
+                if candidate["settings"].get("studio_policy") is True and coding_request is None:
+                    raise Rejected("invalid_coding_request")
                 profile, tokens = candidate["revision"], candidate["output"]
                 if alias == LARGE_ALIAS:
                     deadline = LARGE_DEADLINE

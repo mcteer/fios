@@ -171,3 +171,19 @@ class InferenceAPITest(unittest.TestCase):
         ])
         with self.assertRaisesRegex(Rejected, "unsupported_instruction_order"):
             completion_request({**body, "messages": [messages[0], messages[-1], messages[1], messages[-1]]})
+
+    def test_studio_summary_uses_the_structured_checker_even_without_tools(self):
+        bridge = Bridge()
+        bridge.targeted = {"flash-next-edge-a": {
+            "available": True, "reason": "ready", "output": 2048,
+            "structured_tools": True, "studio_policy": True,
+        }}
+        bridge.answer = json.dumps({"content": "Summary", "finish_reason": "stop", "tool_calls": []})
+        with self.connection(bridge) as client:
+            with self.request(client, model="flash-next-edge-a") as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(json.load(response)["choices"][0]["message"]["content"], "Summary")
+        [submission] = [data for action, data in bridge.calls if action == "submit"]
+        self.assertEqual(submission["coding_request"], {
+            "messages": [{"role": "user", "content": "Hello"}], "tools": [],
+        })

@@ -17,7 +17,8 @@ def run(model, messages, *, input_limit=12288):
 
     watcher = RankWatchdog(
         memory=int(subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.memsize"], timeout=1)),
-        floor=4 * GIB, ceiling=8 * GIB, baseline=swap_used())
+        floor=4 * GIB, ceiling=(16 if input_limit == 40960 else 8) * GIB,
+        baseline=swap_used())
     with watcher.monitoring():
         model, tokenizer = load(model, tokenizer_config={"trust_remote_code": False},
                                 trust_remote_code=False)
@@ -29,7 +30,7 @@ def run(model, messages, *, input_limit=12288):
         # Smaller prefill batches limit transient allocation on the Mini
         # without changing the token budget or watchdog thresholds.
         prefill = ({"prefill_step_size": 256, "kv_bits": 8, "quantized_kv_start": 2048}
-                   if input_limit == 16384 else {})
+                   if input_limit >= 16384 else {})
         return generate(model, tokenizer, prompt=tokens, max_tokens=8,
                         sampler=make_sampler(temp=0), verbose=False, **prefill).strip()
 
@@ -38,14 +39,15 @@ def main():
     if len(sys.argv) not in (4, 5) or sys.argv[1] != "--parent":
         raise ValueError("The classifier requires an owning native worker")
     input_limit = int(sys.argv[4]) if len(sys.argv) == 5 else 12288
-    if input_limit not in (12288, 16384):
+    if input_limit not in (12288, 16384, 40960):
         raise ValueError("Unsupported classifier token budget")
     parent = int(sys.argv[2])
     if os.getppid() != parent or os.getpgrp() != os.getpid():
         raise ValueError("The classifier requires its own process group")
     watch_parent(parent)
-    data = sys.stdin.buffer.read(256 * 1024 + 1)
-    if len(data) > 256 * 1024:
+    byte_limit = (768 if input_limit == 40960 else 256) * 1024
+    data = sys.stdin.buffer.read(byte_limit + 1)
+    if len(data) > byte_limit:
         raise ValueError("Policy transcript exceeds its byte limit")
     answer = run(Path(sys.argv[3]), json.loads(data), input_limit=input_limit)
     if answer not in ("ALLOW", "WITHHOLD"):

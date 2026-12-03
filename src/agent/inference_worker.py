@@ -7,6 +7,7 @@ from subprocess import SubprocessError
 import time
 
 from backend.chat_dispatch import PAGE
+from backend.coding_completion import STUDIO_REQUEST_BYTES
 from backend.enrollment import Rejected
 
 
@@ -470,14 +471,14 @@ class InferenceWorker:
             return "partial", "", None
         return "complete", answer, usage
 
-    def messages(self, grant, operation="prompt"):
+    def messages(self, grant, operation="prompt", *, max_bytes=80 * 1024):
         cursor = 0
         data = bytearray()
         limits = None
         while cursor is not None:
             page = self.transfer(operation, {**grant, "cursor": cursor})
             data.extend(base64.b64decode(page["data"], validate=True))
-            if len(data) > 80 * 1024:
+            if len(data) > max_bytes:
                 raise Rejected("too_large", 413)
             incoming = page["input_limit"], page["output_limit"]
             if limits is not None and limits != incoming:
@@ -593,6 +594,7 @@ class InferenceWorker:
             self.control("finish", {**grant, "result": "ok", **diagnostics})
             return
         data = answer.encode()
+        review = diagnostics.pop("studio_review", None)
         frames = 0
         for offset in range(0, len(data), PAGE):
             encoded = base64.b64encode(data[offset:offset + PAGE]).decode()
@@ -600,11 +602,14 @@ class InferenceWorker:
             frames += 1
         self.report()
         self.control("renew", grant)
+        publication_fields = {**grant, "frames": frames}
+        if review is not None:
+            publication_fields["review"] = review
         if getattr(runtime, "large_stage", None) or (
             (getattr(runtime, "profile_document", None) or {}).get("settings", {}).get("structured_tools")
         ):
             with ThreadPoolExecutor(max_workers=1) as pool:
-                publication = pool.submit(self.transfer, "publish", {**grant, "frames": frames})
+                publication = pool.submit(self.transfer, "publish", publication_fields)
                 while not publication.done():
                     try:
                         publication.result(timeout=3)
@@ -617,7 +622,7 @@ class InferenceWorker:
                         self.control("renew", grant)
                 publication.result()
         else:
-            self.transfer("publish", {**grant, "frames": frames})
+            self.transfer("publish", publication_fields)
         self.control("finish", {**grant, "result": "ok", "usage": usage, **diagnostics,
                                 **({"resident": runtime.revision} if keep_resident else {})})
 
@@ -639,28 +644,50 @@ class InferenceWorker:
         if "pair" in start:
             payload = self.messages(grant) if start["reporter"] else None
             return self.paired_runtime.run_chat(start, payload, deadline)
-        messages, (input_limit, output_limit) = self.messages(grant)
+        runtime = self.execution_runtime(start)
+        policy = getattr(runtime, "studio_policy", None)
+        messages, (input_limit, output_limit) = self.messages(
+            grant, max_bytes=STUDIO_REQUEST_BYTES if policy else 80 * 1024)
         # The runtime validates the exact pinned template and caps. Its stop
         # operation interrupts generation even when the loopback read is blocked.
         # A capped search reply can terminate halfway through a claim or citation.
         if isinstance(messages, dict):
-            from backend.coding_completion import request
+            from backend.coding_completion import request, studio_review
+            from backend.job_ledger import encoded
+            from .policy_worker import classify
+            from .text_policy import require_approved
 
             request(messages)
-            runtime = self.execution_runtime(start)
+
+            def review(purpose, text):
+                return classify(policy, purpose, text, input_limit=40960, variant="studio-coding")
+
+            if policy:
+                require_approved(review, "input", encoded(messages))
             completion, usage = runtime.generate(
                 start["profile"], messages["messages"], input_limit, output_limit, deadline,
                 tools=messages["tools"], preserve_context=True,
             )
-            return json.dumps({
+            answer = json.dumps({
                 "content": completion.text, "finish_reason": completion.finish_reason,
                 "tool_calls": [{"id": call.id, "type": "function",
                                 "function": {"name": call.name, "arguments": call.arguments}}
                                for call in completion.tool_calls],
-            }, allow_nan=False), usage, {}
+            }, allow_nan=False)
+            diagnostics = {}
+            if policy:
+                # Release the inference process before the checker acquires
+                # the same Studio executor for the output review.
+                runtime.stop()
+                if not runtime.quiescent():
+                    raise Rejected("cleanup_required", 409)
+                require_approved(review, "answer", encoded({"request": messages, "answer": answer}))
+                diagnostics["studio_review"] = studio_review(policy.revision, messages, answer)
+            return answer, usage, diagnostics
+        if policy:
+            raise Rejected("invalid_coding_request")
         exact_context = start.get("search_context") or start.get("research_context")
         settings = {"reject_truncated": True, "preserve_context": True} if exact_context else {}
-        runtime = self.execution_runtime(start)
         answer, usage = runtime.generate(start["profile"], messages, input_limit, output_limit, deadline,
                                          **settings, **thinking)
         return answer, usage, {}

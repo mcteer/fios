@@ -80,7 +80,7 @@ def completion_request(body):
         raise BridgeError("unsupported_request", 400)
     return body["model"], prompt, body.get("stream", False), options.get("include_usage", False), (
         limits[0] if limits else None
-    ), payload
+    ), messages, payload
 
 
 class InferenceServer(ThreadingHTTPServer):
@@ -167,7 +167,7 @@ class InferenceHandler(BaseHTTPRequestHandler):
                         or not lengths[0].isascii() or not lengths[0].isdigit() or len(lengths[0]) > 8):
                     raise BridgeError("invalid_length", 400)
                 length = int(lengths[0])
-                if not 1 <= length <= 64 * 1024:
+                if not 1 <= length <= coding_completion.STUDIO_REQUEST_BYTES:
                     raise BridgeError("invalid_length", 413)
                 if self.headers.get_content_type() != "application/json":
                     raise BridgeError("invalid_content_type", 415)
@@ -191,7 +191,7 @@ class InferenceHandler(BaseHTTPRequestHandler):
         data = payload if isinstance(payload, str) else json.dumps(payload)
         self.wfile.write(b"data: " + data.encode() + b"\n\n")
 
-    def complete(self, alias, prompt, stream, include_usage, limit, payload):
+    def complete(self, alias, prompt, stream, include_usage, limit, messages, payload):
         catalog = self.call("catalog", {})
         entry = catalog["aliases"].get(alias, {})
         target = coding_completion.STUDIO_MODELS.get(alias)
@@ -202,6 +202,13 @@ class InferenceHandler(BaseHTTPRequestHandler):
             raise BridgeError("model_unavailable", 503)
         if payload is not None and entry.get("structured_tools") is not True:
             raise BridgeError("model_tools_unavailable", 503)
+        if payload is None and entry.get("studio_policy") is True:
+            try:
+                payload = {"messages": coding_completion.normalize_messages(messages), "tools": []}
+                coding_completion.request(payload)
+            except Rejected as error:
+                raise BridgeError(error.reason, error.status) from None
+            prompt = ""
         if limit is not None and (entry.get("output") is None or limit < entry["output"]):
             raise BridgeError("unsupported_output_limit", 400)
         conversation = self.call("create", {"key": secrets.token_hex(16)})["id"]

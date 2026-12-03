@@ -850,6 +850,86 @@ class StudioChatTests(EnrolledStudioFixture, unittest.TestCase):
         self.assertEqual(observed.count("input"), 2)
         self.assertEqual(observed.count("answer"), 2)
 
+    def test_studio_policy_binds_reviews_to_enrolled_coding_payloads(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from agent.inference import NativeCompletion
+
+        self.scheduler.cancel("owner", self.job)
+        with self.jobs.transaction(write=False) as db:
+            old = self.catalog.active(db, "coding")
+        profile = Profile.parse(dict(alias="coding", host_class="m3-ultra-studio",
+                                     artifact="a"*64, engine="b"*64, template="c"*64,
+                                     policy="9"*64, evaluation="e"*64, license="Apache-2.0",
+                                     context=32768, output=2048, settings={
+                                         "temperature": 0.7, "structured_tools": True,
+                                         "sampling": "flash-next-instruct", "studio_policy": True}))
+        self.catalog.record(profile, dict(slot="studio-a", peak_bytes=1000, passed=True, synthetic=True))
+        self.catalog.change("coding", old["revision"], profile.revision, synthetic=True)
+        self.scheduler.dispatch.coding_policy = ("9" * 64, None)
+        self.scheduler.dispatch.checker = lambda *_: self.fail("The controller ran a Studio check")
+        checks = []
+        case = self
+
+        class Runtime:
+            studio_policy = SimpleNamespace(revision="9" * 64, stop=lambda: None)
+            active = False
+
+            def generate(self, _revision, _messages, input_limit, output_limit, _deadline, **_options):
+                case.assertEqual((input_limit, output_limit), (30720, 2048))
+                case.assertEqual(checks[-1], "input")
+                self.active = True
+                return NativeCompletion("Read complete.", "stop", ()), {}
+
+            def stop(self):
+                self.active = False
+
+            def quiescent(self):
+                return not self.active
+
+        runtime = Runtime()
+        sequence = iter(range(1, 30))
+        mode = "approved"
+
+        def check(policy, purpose, _text, **options):
+            self.assertIs(policy, runtime.studio_policy)
+            self.assertFalse(runtime.active)
+            self.assertEqual(options["variant"], "studio-coding")
+            checks.append(purpose)
+            return purpose == "input" or mode != "denied"
+
+        def transfer(operation, data):
+            if operation == "publish" and mode == "changed":
+                data = {**data, "review": {**data["review"], "output": "0" * 64}}
+            try:
+                return self.call("studio-a", "inference", operation, data)
+            except Rejected:
+                if mode == "approved":
+                    raise AssertionError(operation)
+                raise
+
+        worker = InferenceWorker(lambda op, data: self.call("studio-a", "jobs", op, data),
+                                 transfer, lambda _revision: self.capacity(next(sequence)), runtime)
+        request = {
+            "messages": [{"role": "user", "content": "Read the test fixture."}],
+            "tools": [{"type": "function", "function": {"name": "read", "parameters": {"type": "object"}}}],
+        }
+        with patch("agent.policy_worker.classify", side_effect=check):
+            for mode, expected in (("approved", True), ("changed", False), ("denied", False)):
+                conversation = self.store.create("owner", mode)
+                job = self.store.submit("owner", conversation, self.jobs.context(), mode, None, "coding", "", False,
+                                        coding_request=request, coding_api=True,
+                                        expected_policy="9" * 64)["job"]
+                worker.step()
+                turn = self.store.read("owner", conversation, "9" * 64)["turns"][0]
+                self.assertEqual(bool(turn["answer"]), expected, (self.jobs.get("owner", job), checks))
+                self.assertEqual(self.jobs.get("owner", job)["state"] == "succeeded", expected)
+                self.elapsed += 11
+                self.now += 11
+                self.assertTrue(self.clients["studio-a"].report(self.observe))
+                worker.step()
+        self.assertEqual(checks, ["input", "answer"] * 3)
+
     def test_art_admission_requires_qualified_idle_studio_with_fresh_headroom(self):
         from types import SimpleNamespace
 

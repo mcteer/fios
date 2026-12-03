@@ -140,7 +140,8 @@ class Profile:
                                 {"temperature", "enable_thinking", "thinking_budgets"})
         elif alias == "coding":
             allowed_settings += ({"temperature", "thinking_budgets"}, {"temperature", "structured_tools"},
-                                 {"temperature", "structured_tools", "sampling"})
+                                 {"temperature", "structured_tools", "sampling"},
+                                 {"temperature", "structured_tools", "sampling", "studio_policy"})
         if (not isinstance(settings, dict) or settings.keys() not in allowed_settings
                 or ("structured_tools" in settings and settings["structured_tools"] is not True)
                 or (research and settings["enable_thinking"] is not True)
@@ -150,7 +151,10 @@ class Profile:
         if type(temperature) not in (int, float) or not 0 <= temperature <= 2:
             raise Rejected("invalid_profile")
         if "sampling" in settings and (settings["sampling"] != FLASH_NEXT_INSTRUCT
-                                       or temperature != 0.7 or total > 16384):
+                                       or temperature != 0.7
+                                       or total > (32768 if settings.get("studio_policy") is True else 16384)):
+            raise Rejected("invalid_profile")
+        if "studio_policy" in settings and settings["studio_policy"] is not True:
             raise Rejected("invalid_profile")
         if "thinking_budgets" in settings:
             budgets = settings["thinking_budgets"]

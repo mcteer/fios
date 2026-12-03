@@ -2,10 +2,23 @@
 
 import json
 import re
+from hashlib import sha256
 
 from .enrollment import Rejected
 
 STUDIO_MODELS = {"flash-next-edge-a": "studio-a", "flash-next-edge-b": "studio-b"}
+STUDIO_REQUEST_BYTES = 128 * 1024
+
+
+def studio_review(revision, request, answer):
+    """Bind a worker's approval to both exact payloads of one coding grant."""
+    from .job_ledger import encoded
+
+    return {
+        "revision": revision,
+        "input": sha256(encoded(request).encode("ascii")).hexdigest(),
+        "output": sha256(answer.encode("utf-8")).hexdigest(),
+    }
 
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 CALL_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
@@ -117,7 +130,7 @@ def normalize_messages(messages):
 
 def request(value):
     if (not isinstance(value, dict) or value.keys() != {"messages", "tools"}
-            or not isinstance(value["tools"], list) or not 1 <= len(value["tools"]) <= 32
+            or not isinstance(value["tools"], list) or len(value["tools"]) > 32
             or not isinstance(value["messages"], list) or not 1 <= len(value["messages"]) <= 128):
         raise Rejected("invalid_coding_request")
     definitions = {}

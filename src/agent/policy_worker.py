@@ -97,7 +97,8 @@ def classify_long(runtime, transcript, *, input_limit=12288):
     environment = runtime.environment()
     environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
     child = runtime.spawn("agent.policy_rank", (str(runtime.model), str(input_limit)), environment, capture=True)
-    output, _ = child.communicate(json.dumps(transcript).encode("ascii"), timeout=60 if input_limit == 16384 else 30)
+    timeout = {16384: 60, 40960: 120}.get(input_limit, 30)
+    output, _ = child.communicate(json.dumps(transcript).encode("ascii"), timeout=timeout)
     if child.returncode:
         reason = {65: "context_limit", 66: "policy_decision_invalid",
                   78: "policy_resource_floor"}.get(child.returncode, "policy_runtime_failed")
@@ -112,9 +113,11 @@ def main():
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--port", type=int, required=True)
-    parser.add_argument("--input-limit", type=int, choices=(4096, 12288, 16384), default=4096)
-    parser.add_argument("--variant", choices=("framed", "structured-coding"), default="framed")
+    parser.add_argument("--input-limit", type=int, choices=(4096, 12288, 16384, 40960), default=4096)
+    parser.add_argument("--variant", choices=("framed", "structured-coding", "studio-coding"), default="framed")
     args = parser.parse_args()
+    if (args.variant == "studio-coding") != (args.input_limit == 40960):
+        parser.error("The Studio checker requires its own 40960-token profile")
     if args.variant == "structured-coding" and args.input_limit == 4096:
         parser.error("Structured coding requires a long-context checker")
     if args.variant == "framed" and args.input_limit == 16384:

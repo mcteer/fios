@@ -132,7 +132,7 @@ class NativeRuntime:
         hashed = fields | {"model_files"}
         if purpose == "inference":
             options = hashed | {"environment_manifest", "profile"}
-            supported = (options, options | {"adapter"})
+            supported = (options, options | {"adapter"}, options | {"policy_config"})
         elif purpose == "policy":
             supported = (hashed | {"environment_manifest"},)
         else:
@@ -167,6 +167,7 @@ class NativeRuntime:
         self.verified_deployment = None
         self.adapter = None
         self.adapter_stamp = None
+        self.studio_policy = None
         if purpose:
             profile = Profile.parse(config["profile"]) if purpose == "inference" else None
             document = self.profile_document = profile.document() if profile else None
@@ -226,6 +227,17 @@ class NativeRuntime:
                     self.no_thinking = True
                 self.enable_thinking = research and not budgeted
                 self.limits = document["context"] - document["output"], document["output"]
+                if document["settings"].get("studio_policy") is True:
+                    policy_config = Path(config.get("policy_config", ""))
+                    if not policy_config.is_absolute():
+                        raise ValueError("Studio coding requires a pinned local policy config")
+                    self.studio_policy = NativeRuntime(
+                        policy_config, state, clock=clock, purpose="policy",
+                        policy_input_limit=40960, policy_variant="studio-coding")
+                    if self.studio_policy.revision != document["policy"]:
+                        raise ValueError("Studio checker differs from the serving profile")
+                elif "policy_config" in config:
+                    raise ValueError("Unexpected Studio checker configuration")
             self.verified_deployment = deployment_stamp(self.engine, self.model)
         self.clock = clock
         self.lock = threading.RLock()
@@ -282,7 +294,7 @@ class NativeRuntime:
             "    start=int(messages[0]['role']=='system')\n"
             "    if len(messages)<=start+1: raise SystemExit(1)\n"
             "    del messages[start:start+2]\n"
-            "json.dump(messages,sys.stdout,ensure_ascii=True)\n"
+            "json.dump(messages,sys.stdout,ensure_ascii=True,separators=(',',':'))\n"
         )
         remaining = deadline - self.clock()
         if remaining <= 0:
@@ -294,7 +306,10 @@ class NativeRuntime:
         helper = subprocess.run(arguments,
                                 input=json.dumps({"messages": messages, "tools": tools}).encode("ascii"), stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, env=self.environment(), timeout=min(5, remaining))
-        if helper.returncode or len(helper.stdout) > 80 * 1024:
+        from backend.coding_completion import STUDIO_REQUEST_BYTES
+
+        limit_bytes = STUDIO_REQUEST_BYTES if getattr(self, "studio_policy", None) else 80 * 1024
+        if helper.returncode or len(helper.stdout) > limit_bytes:
             raise Rejected("context_limit", 413)
         return json.loads(helper.stdout)
 
@@ -505,6 +520,8 @@ else:
 
     def stop(self):
         self.interrupted.set()
+        if getattr(self, "studio_policy", None):
+            self.studio_policy.stop()
         with self.lock:
             if self.process is None:
                 return

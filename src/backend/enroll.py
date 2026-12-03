@@ -309,11 +309,12 @@ def serve(args):
         raise ValueError("A policy endpoint requires inference configuration")
     coding_port, coding_revision = args.coding_policy_port, args.coding_policy_revision
     if coding_port is not None or coding_revision is not None:
-        if (not args.inference_key or not coding_port or not 1 <= coding_port <= 65535
-                or coding_port in (args.policy_port, args.search_input_policy_port, args.search_fitted_policy_port)
+        if (not args.inference_key
+                or (coding_port is not None and (not 1 <= coding_port <= 65535
+                    or coding_port in (args.policy_port, args.search_input_policy_port, args.search_fitted_policy_port)))
                 or not re.fullmatch(r"[a-f0-9]{64}", coding_revision or "")
                 or coding_revision == args.policy_revision):
-            raise ValueError("Coding policy requires its own loopback endpoint and pinned revision")
+            raise ValueError("Coding policy requires a pinned revision and an independent checker")
     search_policy_port = args.search_input_policy_port
     search_policy_revision = args.search_input_policy_revision
     search_fitted_port = args.search_fitted_policy_port
@@ -422,8 +423,8 @@ def serve(args):
                 scheduler, store, LoopbackPolicy(args.policy_port, long_context=args.policy_long_context),
                 policy_revision=args.policy_revision, long_context=args.policy_long_context,
                 search_input_checker=fitted_checker,
-                coding_policy=(coding_revision, LoopbackPolicy(coding_port, coding=True))
-                if coding_port is not None else None)
+                coding_policy=(coding_revision, LoopbackPolicy(coding_port, coding=True)
+                               if coding_port is not None else None) if coding_revision else None)
             if specialist_deployment:
                 from .specialist_release import SpecialistRelease
 
