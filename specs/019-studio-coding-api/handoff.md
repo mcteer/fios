@@ -216,3 +216,22 @@ A retry suite moves the current request after the synthetic background and uses
 a fuller tool result. This tests the model's use of long-context tool output,
 separately from accepting the wire payload or publishing an approved result.
 The active 16K release has not been replaced while these gates are open.
+
+### 32K rollout staged
+
+Both Studios completed a 122,791-byte enrolled tool round trip using the local
+checker, returned the expected value, and passed cancellation and isolated
+alias withdrawal/restore. Both also passed one cold and five warm model runs
+at 30,621–30,626 measured input tokens and reached the 2,048-token output cap.
+The shared checker pin is
+`e4b281850223a3a379262733a3b7c8d5a0144bf09c14eaea880d61ea775d847c`.
+
+The signed candidate artifact is
+`4d1b931f48dfca856e840663a4af30a15c3296e501c115490f8afa9df7a0659b`.
+The release documents, both passing qualification reports, six verified
+candidate/rollback signatures, and the per-release worker runtime configs are
+staged. The installer preflight passed and interactive sudo is required on
+fios-core and both Studios. Run `.fios/pi-coding-32k-rollout/rollout` from the
+regular shell on fios-core. It refreshes the loopback API and synchronizes the
+client limits from the active profile after activation. Live verification
+remains pending until that command completes.
