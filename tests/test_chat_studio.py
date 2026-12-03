@@ -765,6 +765,20 @@ class StudioChatTests(EnrolledStudioFixture, unittest.TestCase):
         worker.step()
         self.assertEqual(self.jobs.get("owner", self.job)["slots"], [])
 
+    def test_explicit_coding_slot_requires_that_studios_qualified_profile(self):
+        cid = self.store.create("owner", "edge-b-turn")
+        job = self.store.submit("owner", cid, self.jobs.context(), "edge-b-turn", None,
+                                "coding", "Read a fixture.", False, coding_slot="studio-b")["job"]
+        with self.store.transaction(write=False) as db:
+            intent = json.loads(self.jobs.owned(db, "owner", job)["intent"])
+        self.call("studio-a", "jobs", "capacity", {**self.capacity(1), "review_revision": intent["profile"]})
+        self.call("studio-b", "jobs", "capacity", self.capacity(1))
+        with self.store.transaction(write=False) as db:
+            self.assertEqual(self.scheduler.eligible(db, intent), [])
+        self.call("studio-b", "jobs", "capacity", {**self.capacity(2), "review_revision": intent["profile"]})
+        with self.store.transaction(write=False) as db:
+            self.assertEqual(self.scheduler.eligible(db, intent), ["studio-b"])
+
     def test_structured_coding_round_trip_on_enrolled_worker(self):
         from agent.inference import NativeCompletion, NativeToolCall
 

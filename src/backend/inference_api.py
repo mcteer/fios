@@ -15,7 +15,7 @@ from . import coding_completion
 from .chat_bridge import BridgeError, ChatBridge
 from .enrollment import Rejected
 
-ALIASES = ("coding", "paired-coding", "large-moe")
+ALIASES = ("coding", "paired-coding", "large-moe", *coding_completion.STUDIO_MODELS)
 ACTIVE = {"active", "queued", "preparing", "running"}
 COMPLETE = {"succeeded", "completed"}
 
@@ -35,7 +35,7 @@ def completion_request(body):
     if not isinstance(messages, list) or not messages or len(messages) > 128:
         raise BridgeError("invalid_messages", 400)
     structured = "tools" in body
-    if structured and body["model"] != "coding":
+    if structured and body["model"] not in ("coding", *coding_completion.STUDIO_MODELS):
         raise BridgeError("model_tools_unavailable", 400)
     fields = {"role", "content"}
     if structured:
@@ -199,6 +199,7 @@ class InferenceHandler(BaseHTTPRequestHandler):
             raise BridgeError("model_tools_unavailable", 503)
         if limit is not None and (entry.get("output") is None or limit < entry["output"]):
             raise BridgeError("unsupported_output_limit", 400)
+        target = coding_completion.STUDIO_MODELS.get(alias)
         conversation = self.call("create", {"key": secrets.token_hex(16)})["id"]
         job = None
         terminal = False
@@ -213,7 +214,8 @@ class InferenceHandler(BaseHTTPRequestHandler):
         try:
             job = self.call("submit", {
                 "id": conversation, "key": secrets.token_hex(16), "incarnation": catalog["incarnation"],
-                "parent": None, "alias": alias, "prompt": prompt, "inventory": False,
+                "parent": None, "alias": "coding" if target else alias, "prompt": prompt, "inventory": False,
+                **({"coding_slot": target} if target else {}),
                 **({"coding_request": payload} if payload is not None else {}),
             })["job"]
             ticket = None

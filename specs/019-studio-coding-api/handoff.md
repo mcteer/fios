@@ -30,3 +30,11 @@ Bearer authentication restricts this interface to the local Pi client. The contr
   and publication through the permanent worker and policy. Record the exact passing qualification, promote
   `coding`, then enable the authenticated loopback service and Pi provider. Paired reasoning remains
   text-only until the paired runtime has its own structured tool support and qualification.
+
+The installed controller and both Studio workers have fresh heartbeats. Both Studios are configured
+with the same pinned Flash Next runtime. Isolated Flash Next tool generation and two SQL publication
+controls passed. The live publication checker withheld the benign tool request. The alias remains
+inactive. The default Pi project prompt measured 8,083 input tokens against the profile's 7,168-token
+input allowance. Before publication, qualify a longer context and structured-tool publication.
+The proposed API IDs are `flash-next-edge-a` and `flash-next-edge-b`. Each restricts admission and
+worker grants to its qualified Studio and requires that worker to report the exact active revision.

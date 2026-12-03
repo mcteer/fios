@@ -120,7 +120,7 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
         project_action = isinstance(action, str) and action.startswith("project-")
         if project_action and projects is None:
             raise Rejected("route", 404)
-        optional = {"conversation": {"before"}, "submit": {"attachment", "source", "thinking", "coding_request"}, "create": {"project"}}
+        optional = {"conversation": {"before"}, "submit": {"attachment", "source", "thinking", "coding_request", "coding_slot"}, "create": {"project"}}
         if not project_action and (not isinstance(action, str) or action not in fields
                                    or data.keys() - optional.get(action, set()) != set(fields[action])):
             raise Rejected("invalid")
@@ -222,6 +222,22 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
                         aliases[alias]["thinking"] = list(item["settings"]["thinking_budgets"])
                     if search is not None and not rehearsal:
                         aliases[alias]["search"] = available and search.available(db, alias, trial=search_trial)
+                if inference_api and aliases["coding"]["available"]:
+                    from .coding_completion import STUDIO_MODELS
+
+                    coding = profiles["coding"]
+                    for model, slot in STUDIO_MODELS.items():
+                        if slot not in coding["peaks"]:
+                            continue
+                        intent = dict(resource_class="inference", alias="coding", profile=coding["revision"],
+                                      tokens=coding["output"], coding_slot=slot)
+                        if scheduler.eligible(db, intent):
+                            reason = "ready"
+                        elif scheduler.eligible(db, intent, check_holds=False):
+                            reason = "occupied"
+                        else:
+                            reason = "waiting_capacity"
+                        aliases[model] = {**aliases["coding"], "reason": reason}
                 result = {"incarnation": scheduler.jobs.incarnation(db), "aliases": aliases,
                           "projects": projects is not None}
                 if generation is not None and scheduler.specialists is not None:
@@ -278,6 +294,8 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
         if data["inventory"] and inventory is not None:
             context = json.dumps(inventory(), allow_nan=False, separators=(",", ":"))
         prompt = data["prompt"]
+        if "coding_slot" in data and (not inference_api or data["coding_slot"] is None):
+            raise Rejected("invalid_coding_route")
         if "coding_request" in data and (not inference_api or "thinking" in data
                                          or data["coding_request"] is None):
             raise Rejected("invalid_coding_request")
@@ -315,7 +333,7 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
         return store.submit(owner, data["id"], data["incarnation"], data["key"], data["parent"],
                             data["alias"], prompt, data["inventory"], inventory_context=context,
                             browser=True, rehearsal=rehearsal, thinking=data.get("thinking"),
-                            coding_request=data.get("coding_request"))
+                            coding_request=data.get("coding_request"), coding_slot=data.get("coding_slot"))
 
     def upload_reference(project, receive):
         staging = scheduler.art_references

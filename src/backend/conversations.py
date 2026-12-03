@@ -308,8 +308,14 @@ class ConversationStore:
 
     def submit(self, owner, conversation, incarnation, key, parent, alias, prompt, inventory,
                *, profile=None, tokens=512, deadline=120, inventory_context=None, browser=False, rehearsal=False,
-               transaction=None, web_search=False, thinking=None, coding_request=None):
+               transaction=None, web_search=False, thinking=None, coding_request=None, coding_slot=None):
         valid_key(key)
+        if coding_slot is not None:
+            from .coding_completion import STUDIO_MODELS
+
+            if (coding_slot not in STUDIO_MODELS.values() or alias != "coding" or parent is not None
+                    or rehearsal or inventory or web_search):
+                raise Rejected("invalid_coding_route")
         if coding_request is not None:
             if alias != "coding" or parent is not None or inventory or web_search or rehearsal:
                 raise Rejected("invalid_coding_route")
@@ -332,6 +338,8 @@ class ConversationStore:
         request_parts = [conversation, parent, alias, prompt, inventory, tokens, deadline]
         if coding_request is not None:
             request_parts.append("structured-coding")
+        if coding_slot is not None:
+            request_parts.append({"coding_slot": coding_slot})
         if browser:
             request_parts.append("rehearsal" if rehearsal else "browser")
         if thinking is not None:
@@ -375,6 +383,10 @@ class ConversationStore:
                 profile, tokens = candidate["revision"], candidate["output"]
                 if alias == LARGE_ALIAS:
                     deadline = LARGE_DEADLINE
+            if coding_slot is not None:
+                if self.catalog is None or coding_slot not in candidate["peaks"]:
+                    raise Rejected("model_unavailable", 503)
+                extra["coding_slot"] = coding_slot
             if thinking is not None:
                 thinking_settings(candidate if self.catalog is not None else None, thinking)
                 extra["thinking"] = thinking

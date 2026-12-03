@@ -5,6 +5,8 @@ import re
 
 from .enrollment import Rejected
 
+STUDIO_MODELS = {"flash-next-edge-a": "studio-a", "flash-next-edge-b": "studio-b"}
+
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 CALL_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
@@ -32,7 +34,7 @@ def schema_shape(schema, depth=0):
     if not isinstance(schema, dict) or depth > 8:
         raise Rejected("unsupported_tool_schema")
     kind = schema.get("type")
-    fields = {"type", "description", "title", "default"}
+    fields = {"type", "description", "title", "default", "enum"}
     if kind == "object":
         fields |= {"properties", "required", "additionalProperties"}
         properties = schema.get("properties", {})
@@ -44,22 +46,34 @@ def schema_shape(schema, depth=0):
         for child in properties.values():
             schema_shape(child, depth + 1)
     elif kind == "array":
-        fields.add("items")
+        fields.update({"items", "minItems", "maxItems"})
+        minimum = schema.get("minItems", 0)
+        maximum = schema.get("maxItems", 2**31 - 1)
+        if type(minimum) is not int or type(maximum) is not int or not 0 <= minimum <= maximum:
+            raise Rejected("unsupported_tool_schema")
         schema_shape(schema.get("items"), depth + 1)
     elif kind not in ("string", "integer", "number", "boolean", "null"):
         raise Rejected("unsupported_tool_schema")
     if schema.keys() - fields:
         raise Rejected("unsupported_tool_schema")
+    if "enum" in schema:
+        options = schema["enum"]
+        if (not isinstance(options, list) or not 1 <= len(options) <= 128
+                or any(type(option) not in (str, int, float, bool, type(None)) for option in options)):
+            raise Rejected("unsupported_tool_schema")
 
 
 def matches(value, schema):
     kind = schema["type"]
+    if "enum" in schema and not any(type(value) is type(option) and value == option for option in schema["enum"]):
+        return False
     if kind == "object":
         properties = schema.get("properties", {})
         return (type(value) is dict and set(schema.get("required", ())) <= value.keys() <= properties.keys()
                 and all(matches(item, properties[key]) for key, item in value.items()))
     if kind == "array":
-        return type(value) is list and all(matches(item, schema["items"]) for item in value)
+        return (type(value) is list and schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", len(value))
+                and all(matches(item, schema["items"]) for item in value))
     types = {"string": (str,), "integer": (int,), "number": (int, float),
              "boolean": (bool,), "null": (type(None),)}
     return type(value) in types[kind]

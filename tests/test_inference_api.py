@@ -10,6 +10,7 @@ from backend.inference_api import InferenceServer
 class Bridge:
     active = False
     answer = "Published answer"
+    targeted = {}
 
     def __init__(self):
         self.calls = []
@@ -20,7 +21,7 @@ class Bridge:
         self.calls.append((action, data))
         return {
             "catalog": {"aliases": {"coding": {"available": True, "reason": "ready", "output": 512,
-                                               "structured_tools": True}},
+                                               "structured_tools": True}, **self.targeted},
                         "incarnation": "current"},
             "create": {"id": "conversation"},
             "submit": {"job": "job"},
@@ -122,3 +123,17 @@ class InferenceAPITest(unittest.TestCase):
                 self.assertEqual(json.load(response)["error"]["code"], "invalid_coding_result")
         submitted = [data for action, data in bridge.calls if action == "submit"]
         self.assertEqual(submitted[0]["coding_request"]["tools"], [tool])
+
+    def test_named_studio_model_submits_an_explicit_slot(self):
+        bridge = Bridge()
+        bridge.targeted = {"flash-next-edge-b": {"available": True, "reason": "ready", "output": 512}}
+        with self.connection(bridge) as client:
+            with self.request(client, model="flash-next-edge-b") as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(json.load(response)["model"], "flash-next-edge-b")
+            with self.request(client, model="flash-next-edge-a") as response:
+                self.assertEqual(response.status, 503)
+                response.read()
+        [submission] = [data for action, data in bridge.calls if action == "submit"]
+        self.assertEqual(submission["alias"], "coding")
+        self.assertEqual(submission["coding_slot"], "studio-b")

@@ -351,6 +351,13 @@ class Scheduler:
                 return None
         if (profile and profile["revision"] == intent["profile"] and profile["output"] == intent["tokens"]
                 and (expected_policy is None or expected_policy == profile["policy"])):
+            coding_slot = intent.get("coding_slot")
+            if coding_slot is not None:
+                if (profile["alias"] != "coding" or coding_slot not in STUDIOS
+                        or coding_slot not in profile["peaks"]):
+                    return None
+                # Narrow the immutable admission and grant checks to the selected Studio.
+                return {**profile, "peaks": {coding_slot: profile["peaks"][coding_slot]}}
             return profile
         return None
 
@@ -398,6 +405,8 @@ class Scheduler:
             for slot, peak in profile["peaks"].items():
                 cap = self.fresh(slot)
                 if (slot not in held and cap and cap["pressure"] == "normal" and cap["available"] >= peak
+                        and (intent.get("coding_slot") is None
+                             or cap["review_revision"] == profile["revision"])
                         and (profile["alias"] != RESEARCH_ALIAS or self.research_fit(cap, profile, slot))
                         and (profile.get("placement") != PAIR_ONLY or cap["large_revision"] == profile["revision"])
                         and (profile["alias"] != NARRATOR_ALIAS or cap["narrator_revision"] == profile["revision"])
