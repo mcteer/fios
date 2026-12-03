@@ -52,3 +52,15 @@ MLX-VLM. A candidate with 12,288 total tokens and 1,024 output tokens needs fres
 qualification. Before promoting it, verify the unmodified Fios harness startup context and
 tool history, fail-closed publication, cancellation, memory bounds and both Studios'
 runtime identities. Update the fx and Pi context limits after the serving profile passes.
+
+The 12,288-token candidate fit the normal Pi startup request and completed an isolated Flash Next
+tool round trip. Its separate checker passed five structured controls, the normal Pi input and
+publication controls, and the twelve existing release controls. A shorter diagnostic without the
+harness's workspace metadata produced an incorrect absolute path. The full request resolved the
+workspace-relative file correctly.
+
+Fx emits several leading instruction messages. The API folds them into the single leading system
+message required by the Flash Next template, preserving the blocks' order and content. The normalized
+fx startup request measured 11,519 input tokens, exceeding the 12,288-token profile's 11,264-token
+input budget. The next candidate uses 16,384 total model tokens with a 16,384-token structured checker.
+Both caps require fresh verification and are not advertised in the live client configurations yet.

@@ -66,6 +66,7 @@ def completion_request(body):
     if structured:
         payload = {"messages": messages, "tools": body["tools"]}
         coding_completion.request(payload)
+        payload["messages"] = coding_completion.normalize_messages(messages)
         prompt = ""
     else:
         prompt = messages[0]["content"] if len(messages) == 1 else (

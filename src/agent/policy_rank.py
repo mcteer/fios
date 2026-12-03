@@ -11,7 +11,7 @@ from .moe_watchdog import RankWatchdog, swap_used
 from .native_executor import watch_parent
 
 
-def run(model, messages):
+def run(model, messages, *, input_limit=12288):
     from mlx_lm import generate, load
     from mlx_lm.sample_utils import make_sampler
 
@@ -23,7 +23,7 @@ def run(model, messages):
                                 trust_remote_code=False)
         watcher.phase("prefill")
         tokens = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
-        if not 0 < len(tokens) <= 12288:
+        if not 0 < len(tokens) <= input_limit:
             raise SystemExit(65)
         watcher.phase("decode")
         return generate(model, tokenizer, prompt=tokens, max_tokens=8,
@@ -31,8 +31,11 @@ def run(model, messages):
 
 
 def main():
-    if len(sys.argv) != 4 or sys.argv[1] != "--parent":
+    if len(sys.argv) not in (4, 5) or sys.argv[1] != "--parent":
         raise ValueError("The classifier requires an owning native worker")
+    input_limit = int(sys.argv[4]) if len(sys.argv) == 5 else 12288
+    if input_limit not in (12288, 16384):
+        raise ValueError("Unsupported classifier token budget")
     parent = int(sys.argv[2])
     if os.getppid() != parent or os.getpgrp() != os.getpid():
         raise ValueError("The classifier requires its own process group")
@@ -40,7 +43,7 @@ def main():
     data = sys.stdin.buffer.read(256 * 1024 + 1)
     if len(data) > 256 * 1024:
         raise ValueError("Policy transcript exceeds its byte limit")
-    answer = run(Path(sys.argv[3]), json.loads(data))
+    answer = run(Path(sys.argv[3]), json.loads(data), input_limit=input_limit)
     if answer not in ("ALLOW", "WITHHOLD"):
         raise SystemExit(66)
     print(answer)

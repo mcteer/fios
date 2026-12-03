@@ -137,3 +137,21 @@ class InferenceAPITest(unittest.TestCase):
         [submission] = [data for action, data in bridge.calls if action == "submit"]
         self.assertEqual(submission["alias"], "coding")
         self.assertEqual(submission["coding_slot"], "studio-b")
+
+    def test_structured_request_preserves_leading_system_blocks(self):
+        from backend.inference_api import completion_request
+        from backend.enrollment import Rejected
+
+        tools = [{"type": "function", "function": {
+            "name": "read", "parameters": {"type": "object", "properties": {}},
+        }}]
+        messages = [{"role": "system", "content": "Workspace instructions."},
+                    {"role": "developer", "content": "Coding instructions."},
+                    {"role": "user", "content": "Read a fixture."}]
+        body = {"model": "coding", "messages": messages, "tools": tools}
+        payload = completion_request(body)[-1]
+        self.assertEqual(payload["messages"], [
+            {"role": "system", "content": "Workspace instructions.\n\nCoding instructions."}, messages[-1],
+        ])
+        with self.assertRaisesRegex(Rejected, "unsupported_instruction_order"):
+            completion_request({**body, "messages": [messages[0], messages[-1], messages[1], messages[-1]]})

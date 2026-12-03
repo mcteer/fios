@@ -98,6 +98,23 @@ def calls(value, definitions):
     return result
 
 
+def normalize_messages(messages):
+    """Fold leading instruction blocks into the template's single system turn."""
+    instructions = []
+    for index, message in enumerate(messages):
+        if message["role"] != "system":
+            break
+        instructions.append(message["content"])
+    else:
+        index = len(messages)
+    history = messages[index:]
+    if any(message["role"] == "system" for message in history):
+        raise Rejected("unsupported_instruction_order")
+    if not instructions:
+        return history
+    return [{"role": "system", "content": "\n\n".join(instructions)}, *history]
+
+
 def request(value):
     if (not isinstance(value, dict) or value.keys() != {"messages", "tools"}
             or not isinstance(value["tools"], list) or not 1 <= len(value["tools"]) <= 32

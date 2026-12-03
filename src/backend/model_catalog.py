@@ -150,7 +150,7 @@ class Profile:
         if type(temperature) not in (int, float) or not 0 <= temperature <= 2:
             raise Rejected("invalid_profile")
         if "sampling" in settings and (settings["sampling"] != FLASH_NEXT_INSTRUCT
-                                       or temperature != 0.7 or total > 12288):
+                                       or temperature != 0.7 or total > 16384):
             raise Rejected("invalid_profile")
         if "thinking_budgets" in settings:
             budgets = settings["thinking_budgets"]
