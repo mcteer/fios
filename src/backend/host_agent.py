@@ -237,8 +237,7 @@ def main():
 
             def observe_runtime(node):
                 report = observe(node)
-                if node == "fios-core":
-                    attest_readiness()
+                attest_readiness()
                 return report
 
             run_host(args, observe_runtime)
