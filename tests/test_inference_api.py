@@ -23,7 +23,8 @@ class Bridge:
             "stream": {"ticket": "ticket"},
             "conversation": {"turns": [{
                 "job": "job", "state": "running" if self.active else "succeeded",
-                "answer": "Published answer", "usage": {"input": 7, "output": 3},
+                "answer": "Published answer", "usage": {"input": {"kind": "measured", "value": 7},
+                                                       "output": {"kind": "measured", "value": 3}},
             }]},
             "delete": {},
             "stop": {},

@@ -16,7 +16,7 @@ from backend.enrollment import Rejected, private_path
 from backend.job_ledger import encoded
 from backend.model_catalog import NARRATOR_ALIAS, Profile, RESEARCH_ALIAS, RESEARCH_DEFAULT_THINKING, thinking_settings
 from .publication_prompt import prompt_digest
-from .inference import generate_text
+from .inference import generate_text, generate_tool_completion
 
 
 def verify_model_manifest(model, files):
@@ -242,22 +242,26 @@ class NativeRuntime:
                 "HF_HOME": str(self.state / "hf"), "PYTHONNOUSERSITE": "1",
                 "PYTHONDONTWRITEBYTECODE": "1"}
 
-    def check_prompt(self, messages, limit, deadline, *, reasoning=None):
-        if self.enable_thinking:
+    def check_prompt(self, messages, limit, deadline, *, reasoning=None, tools=None):
+        if self.enable_thinking and tools is None:
             return self.check_research_prompt(messages, limit, deadline)
         code = (
             "from transformers import AutoTokenizer\n"
             "import json,sys\n"
             "tokenizer=AutoTokenizer.from_pretrained(sys.argv[1],local_files_only=True,"
             "trust_remote_code=False)\n"
-            "messages=json.load(sys.stdin)\n"
+            "payload=json.load(sys.stdin)\n"
+            "messages=payload['messages']\n"
+            "tools=payload['tools']\n"
             "kwargs={'enable_thinking':False} if sys.argv[3]=='plain' else {}\n"
             "if len(sys.argv)>4: kwargs={'enable_thinking':True,'reasoning_effort':sys.argv[4]}\n"
+            "if tools is not None: kwargs['tools']=tools\n"
             "while True:\n"
             "    tokens=tokenizer.apply_chat_template(messages,tokenize=True,return_dict=False,"
             "add_generation_prompt=True,**kwargs)\n"
             "    if not tokens: raise SystemExit(1)\n"
             "    if len(tokens)<=int(sys.argv[2]): break\n"
+            "    if tools is not None: raise SystemExit(1)\n"
             "    start=int(messages[0]['role']=='system')\n"
             "    if len(messages)<=start+1: raise SystemExit(1)\n"
             "    del messages[start:start+2]\n"
@@ -271,7 +275,7 @@ class NativeRuntime:
         if reasoning:
             arguments.append(reasoning)
         helper = subprocess.run(arguments,
-                                input=json.dumps(messages).encode("ascii"), stdout=subprocess.PIPE,
+                                input=json.dumps({"messages": messages, "tools": tools}).encode("ascii"), stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, env=self.environment(), timeout=min(5, remaining))
         if helper.returncode or len(helper.stdout) > 80 * 1024:
             raise Rejected("context_limit", 413)
@@ -447,7 +451,7 @@ else:
 
     def generate(self, revision, messages, input_limit, output_limit, deadline, *,
                  preserve_context=False, on_first_generated=None, on_first_text=None, reject_truncated=False,
-                 thinking=None):
+                 thinking=None, tools=None):
         if revision != self.revision or (self.limits is not None and self.limits != (input_limit, output_limit)):
             raise Rejected("profile_changed", 409)
         if self.interrupted.is_set():
@@ -457,6 +461,11 @@ else:
             thinking = RESEARCH_DEFAULT_THINKING
         limits = thinking_settings(self.profile_document, thinking) if thinking is not None else None
         options = {"reasoning": limits[0]} if limits else {}
+        if tools is not None and (self.entry != "mlx_vlm.server" or self.enable_thinking):
+            # This path requires a separately qualified tool-capable template.
+            raise Rejected("runtime_tools_unavailable", 409)
+        if tools is not None:
+            options["tools"] = tools
         checked = self.check_prompt(messages, input_limit, deadline, **options)
         if preserve_context and checked != messages:
             raise Rejected("context_limit", 413)
@@ -465,11 +474,14 @@ else:
         duration = deadline - self.clock()
         if duration <= 0:
             raise Rejected("runtime_deadline", 504)
-        return generate_text(self.port, checked, input_limit=input_limit, output_limit=output_limit,
-                             timeout=duration, temperature=self.temperature, reject_truncated=reject_truncated,
-                             enable_thinking=self.enable_thinking, thinking=limits,
-                             on_first_generated=on_first_generated, on_first_text=on_first_text,
-                             local_model=str(self.model) if self.entry == "mlx_vlm.server" else None)
+        settings = dict(input_limit=input_limit, output_limit=output_limit, timeout=duration,
+                        temperature=self.temperature, reject_truncated=reject_truncated,
+                        enable_thinking=self.enable_thinking, thinking=limits,
+                        on_first_generated=on_first_generated, on_first_text=on_first_text,
+                        local_model=str(self.model) if self.entry == "mlx_vlm.server" else None)
+        if tools is not None:
+            return generate_tool_completion(self.port, checked, tools, **settings)
+        return generate_text(self.port, checked, **settings)
 
     def stop(self):
         self.interrupted.set()

@@ -1,5 +1,6 @@
 """Native runtime lifecycle guards."""
 
+from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException
 import json
 import re
@@ -36,9 +37,74 @@ def monitor_trial(budget, *, deadline, sample, quiescent, wait, stop, reap, cloc
         raise
 
 
+@dataclass(frozen=True)
+class NativeToolCall:
+    id: str
+    name: str
+    arguments: str
+
+
+@dataclass(frozen=True)
+class NativeCompletion:
+    text: str
+    finish_reason: str
+    tool_calls: tuple[NativeToolCall, ...]
+
+
+class ToolCallBuffer:
+    """Assemble one native SSE response without accepting undeclared tools."""
+
+    def __init__(self, names):
+        self.names = frozenset(names)
+        self.calls = []
+
+    def append(self, deltas):
+        if not isinstance(deltas, list) or len(deltas) > 16:
+            raise ValueError("Invalid tool call delta")
+        for delta in deltas:
+            if (not isinstance(delta, dict) or delta.keys() - {"index", "id", "type", "function"}
+                    or type(delta.get("index")) is not int or not 0 <= delta["index"] < 16
+                    or delta["index"] > len(self.calls)
+                    or delta.get("type") not in (None, "function")):
+                raise ValueError("Invalid tool call index or type")
+            if delta["index"] == len(self.calls):
+                self.calls.append({"id": "", "name": "", "arguments": ""})
+            call = self.calls[delta["index"]]
+            identifier = delta.get("id")
+            function = delta.get("function") or {}
+            if (not isinstance(function, dict) or function.keys() - {"name", "arguments"}
+                    or (identifier is not None and (not isinstance(identifier, str)
+                        or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", identifier)
+                        or call["id"] not in ("", identifier)))):
+                raise ValueError("Invalid tool call identity")
+            if identifier is not None:
+                call["id"] = identifier
+            for field, limit in (("name", 64), ("arguments", 16 * 1024)):
+                fragment = function.get(field)
+                if fragment is not None:
+                    if not isinstance(fragment, str) or len(call[field]) + len(fragment) > limit:
+                        raise ValueError("Invalid tool call fragment")
+                    call[field] += fragment
+
+    def finish(self):
+        ids = set()
+        results = []
+        for call in self.calls:
+            if (not call["id"] or call["id"] in ids or call["name"] not in self.names
+                    or not isinstance(json.loads(call["arguments"], parse_constant=reject_json_constant), dict)):
+                raise ValueError("Invalid tool call")
+            ids.add(call["id"])
+            results.append(NativeToolCall(**call))
+        return tuple(results)
+
+
+def reject_json_constant(value):
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
 def read_completion(stream, *, input_limit, output_limit, deadline=None, clock=time.monotonic,
                     on_first_text=None, on_first_generated=None, measure_only=False, reject_truncated=False,
-                    require_thinking=False):
+                    require_thinking=False, tool_names=None):
     """Read bounded single-choice SSE into a private full-answer buffer.
 
     The transport must also enforce a socket read deadline. Return only after
@@ -50,6 +116,7 @@ def read_completion(stream, *, input_limit, output_limit, deadline=None, clock=t
     total = 0
     answer = bytearray()
     counts = {}
+    tools = ToolCallBuffer(tool_names) if tool_names is not None else None
     finished = False
     first_generated = False
     saw_reasoning = False
@@ -73,10 +140,19 @@ def read_completion(stream, *, input_limit, output_limit, deadline=None, clock=t
             # a reasoning-only run as a publishable answer.
             if require_thinking and not saw_reasoning:
                 raise Rejected("runtime_reasoning_channel", 502)
-            if finished and (answer or (measure_only and first_generated)):
+            if tools is not None:
+                try:
+                    calls = tools.finish()
+                except (ValueError, RecursionError):
+                    break
+                if bool(calls) != (finished == "tool_calls"):
+                    break
+            if finished and (answer or (tools is not None and calls) or (measure_only and first_generated)):
                 text = answer.decode()
                 if re.search(r"</?(?:think|reasoning)>", text, re.IGNORECASE):
                     raise Rejected("runtime_reasoning_channel", 502)
+                if tools is not None:
+                    text = NativeCompletion(text, finished, calls)
                 return text, usage_counts(counts, output_limit, input_limit=input_limit)
             break
         try:
@@ -103,12 +179,18 @@ def read_completion(stream, *, input_limit, output_limit, deadline=None, clock=t
                     "content", "role", "reasoning_content", "reasoning", "tool_calls", "function_call",
                     "tool_call_id", "name"}:
                 break
-            # MLX-VLM serializes unset tool metadata as explicit nulls.
-            if (delta.get("tool_calls") or delta.get("function_call")
+            # The text path continues to reject tool metadata. Only an explicit
+            # structured caller supplies the request's declared tool names.
+            tool_deltas = delta.get("tool_calls")
+            if tool_deltas is not None and tools is not None:
+                tools.append(tool_deltas)
+            if ((tool_deltas and tools is None) or delta.get("function_call")
                     or delta.get("tool_call_id") is not None or delta.get("name") is not None):
                 break
             text = delta.get("content")
             reasoning = (delta.get("reasoning"), delta.get("reasoning_content"))
+            if tool_deltas and require_thinking and not saw_reasoning and not any(reasoning):
+                raise Rejected("runtime_reasoning_channel", 502)
             if require_thinking:
                 # MLX-VLM may mirror a private delta under both compatibility names.
                 # Conflicting deltas and transitions back from visible text are invalid.
@@ -133,7 +215,7 @@ def read_completion(stream, *, input_limit, output_limit, deadline=None, clock=t
                     break
             reason = choice.get("finish_reason")
             if reason is not None:
-                if reason not in ("stop", "length"):
+                if reason not in ("stop", "length") and not (tools is not None and reason == "tool_calls"):
                     break
                 finished = reason
         except Rejected:
@@ -161,9 +243,33 @@ def generate_text(port, messages, *, measure_only=False, **settings):
     return run_text(messages, lambda transcript: _mlx_completion(port, transcript, **settings))
 
 
+def generate_tool_completion(port, messages, tools, **settings):
+    """Send prevalidated messages and tool definitions to the native runtime.
+
+    Callers must include tools in the pinned-template token count and retain
+    the execution grant through publication. This adapter never runs tools.
+    """
+    if not isinstance(tools, list) or not 1 <= len(tools) <= 32:
+        raise Rejected("invalid_tools")
+    names = set()
+    for entry in tools:
+        if (not isinstance(entry, dict) or entry.keys() != {"type", "function"}
+                or entry["type"] != "function" or not isinstance(entry["function"], dict)):
+            raise Rejected("invalid_tools")
+        definition = entry["function"]
+        name = definition.get("name")
+        if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name)
+                or name in names or definition.keys() - {"name", "description", "parameters"}
+                or not isinstance(definition.get("description", ""), str)
+                or not isinstance(definition.get("parameters"), dict)):
+            raise Rejected("invalid_tools")
+        names.add(name)
+    return _mlx_completion(port, messages, tools=tools, tool_names=names, **settings)
+
+
 def _mlx_completion(port, messages, *, input_limit, output_limit, timeout, on_first_text=None,
                   temperature=0, local_model=None, on_first_generated=None, measure_only=False, reject_truncated=False,
-                  enable_thinking=False, thinking=None):
+                  enable_thinking=False, thinking=None, tools=None, tool_names=None):
     """Call only the worker's preconfigured loopback endpoint.
 
     The caller must tokenize the pinned template and hold a current grant before
@@ -178,6 +284,8 @@ def _mlx_completion(port, messages, *, input_limit, output_limit, timeout, on_fi
         raise Rejected("invalid")
     request = dict(messages=messages, max_tokens=output_limit, stream=True, temperature=temperature,
                    stream_options={"include_usage": True})
+    if tools is not None:
+        request["tools"] = tools
     if enable_thinking:
         request["chat_template_kwargs"] = {"enable_thinking": True}
     if thinking is not None:
@@ -189,7 +297,7 @@ def _mlx_completion(port, messages, *, input_limit, output_limit, timeout, on_fi
         if not isinstance(local_model, str) or not local_model.startswith("/"):
             raise Rejected("invalid")
         request["model"] = local_model
-    body = json.dumps(request).encode("ascii")
+    body = json.dumps(request, allow_nan=False).encode("ascii")
     if len(body) > 256 * 1024:
         raise Rejected("too_large", 413)
     deadline = time.monotonic() + timeout
@@ -218,7 +326,7 @@ def _mlx_completion(port, messages, *, input_limit, output_limit, timeout, on_fi
             return read_completion(response, input_limit=input_limit, output_limit=output_limit,
                                    deadline=deadline, on_first_text=on_first_text, reject_truncated=reject_truncated,
                                    on_first_generated=on_first_generated, measure_only=measure_only,
-                                   require_thinking=enable_thinking or thinking is not None)
+                                   require_thinking=enable_thinking or thinking is not None, tool_names=tool_names)
     except (OSError, HTTPException):
         raise Rejected("runtime_unavailable", 502) from None
     finally:

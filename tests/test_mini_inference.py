@@ -1,8 +1,11 @@
 """Contract tests for the pinned inference stream shape."""
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
+import json
+from threading import Thread
 import unittest
 
-from agent.inference import read_completion
+from agent.inference import NativeCompletion, NativeToolCall, generate_tool_completion, read_completion
 from backend.enrollment import Rejected
 
 
@@ -36,6 +39,67 @@ class CompletionTests(unittest.TestCase):
         ):
             with self.subTest(frames=frames), self.assertRaises(Rejected):
                 self.completion(*frames)
+
+    def test_structured_tools_assemble_and_fail_closed(self):
+        def stream(name="read", arguments='"/tmp/example"}', finish="tool_calls", sentinel=True):
+            choices = [
+                {"delta": {"reasoning_content": "private"}},
+                {"delta": {"tool_calls": [{"index": 0, "id": "call_1", "type": "function",
+                                           "function": {"name": name, "arguments": '{"path":'}}]}},
+                {"delta": {"tool_calls": [{"index": 0, "function": {"arguments": arguments}}]}},
+                {"delta": {}, "finish_reason": finish},
+            ]
+            frames = [b"data: " + json.dumps({"choices": [choice]}).encode() for choice in choices]
+            if sentinel:
+                frames.append(b"data: [DONE]")
+            return io.BytesIO(b"\n\n".join(frames) + b"\n\n")
+
+        result, _ = read_completion(stream(), input_limit=1024, output_limit=128,
+                                    tool_names={"read"}, require_thinking=True)
+        self.assertEqual(result, NativeCompletion("", "tool_calls", (
+            NativeToolCall("call_1", "read", '{"path":"/tmp/example"}'),
+        )))
+        for change in ({"name": "bash"}, {"arguments": "NaN}"}, {"finish": "stop"}, {"sentinel": False}):
+            with self.subTest(change=change), self.assertRaises(Rejected):
+                read_completion(stream(**change), input_limit=1024, output_limit=128, tool_names={"read"})
+
+    def test_native_tool_request_preserves_tool_result_roles(self):
+        requests = []
+
+        class Runtime(BaseHTTPRequestHandler):
+            def do_POST(self):
+                requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(b'data: {"choices":[{"delta":{"content":"Done"},"finish_reason":"stop"}]}\n\n'
+                                 b"data: [DONE]\n\n")
+
+            def log_message(self, *_args):
+                pass
+
+        definitions = [{"type": "function", "function": {
+            "name": "read", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}},
+        }}]
+        messages = [
+            {"role": "user", "content": "Read the file."},
+            {"role": "assistant", "content": None, "tool_calls": [{
+                "id": "call_r", "type": "function", "function": {"name": "read", "arguments": '{"path":"test"}'},
+            }]},
+            {"role": "tool", "tool_call_id": "call_r", "content": "Synthetic file contents."},
+        ]
+        with HTTPServer(("127.0.0.1", 0), Runtime) as server:
+            thread = Thread(target=server.handle_request)
+            server.timeout = 3
+            thread.start()
+            try:
+                result, _ = generate_tool_completion(server.server_port, messages, definitions,
+                                                     input_limit=1024, output_limit=128, timeout=2)
+            finally:
+                thread.join()
+        self.assertEqual(result, NativeCompletion("Done", "stop", ()))
+        self.assertEqual(requests[0]["tools"], definitions)
+        self.assertEqual(requests[0]["messages"], messages)
 
     def test_mlx_vlm_nullable_tool_metadata_is_accepted(self):
         text, _ = self.completion(

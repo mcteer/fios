@@ -220,9 +220,14 @@ class InferenceHandler(BaseHTTPRequestHandler):
                 raise BridgeError("completion_timeout", 504)
             usage = turn.get("usage") or {}
             counts = {}
-            if all(type(usage.get(key)) is int for key in ("input", "output")):
-                counts = {"prompt_tokens": usage["input"], "completion_tokens": usage["output"],
-                          "total_tokens": usage["input"] + usage["output"]}
+            measured = {
+                key: usage[key]["value"] for key in ("input", "output")
+                if isinstance(usage.get(key), dict) and usage[key].get("kind") == "measured"
+                and type(usage[key].get("value")) is int
+            }
+            if len(measured) == 2:
+                counts = {"prompt_tokens": measured["input"], "completion_tokens": measured["output"],
+                          "total_tokens": measured["input"] + measured["output"]}
             if stream:
                 if not started:
                     self.headers_for(200, "text/event-stream")
