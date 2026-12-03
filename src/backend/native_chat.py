@@ -205,6 +205,8 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
                         else:
                             reason = "waiting_capacity"
                     aliases[alias] = dict(available=available, revision=revision, reason=reason)
+                    if available:
+                        aliases[alias]["output"] = item["output"]
                     if available and item["settings"].get("thinking_budgets"):
                         aliases[alias]["thinking"] = list(item["settings"]["thinking_budgets"])
                     if search is not None and not rehearsal:

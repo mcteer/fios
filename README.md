@@ -183,3 +183,24 @@ The Mini's dedicated ordinary-search checker uses the verified native policy run
 `make research-test` runs portable gates. `make research-acceptance` rehearses the reader and browser separately in disposable OrbStack projects. The local operator can inspect admission with `research-operator-status` or revoke it with `research-operator-disable`. Follow the isolated trial procedure before running `research-operator-enable`. [Private research qualification](specs/010-deep-research/quickstart.md)
 
 Spec 010 passed isolated qualification with Qwen3-32B on Studio B, including a live search, an approved page read, a checked citation rendered in WebKit, and operator enablement and withdrawal. The Mini and Studio A also passed the ordinary-search regression and its separate live provider trial. [Qualification results](specs/010-deep-research/tasks.md#release-verification)
+
+### Local Studio inference API
+
+The opt-in inference API listens on IPv4 loopback. It exposes qualified Studio aliases through
+`GET /v1/models` and accepts text requests at `POST /v1/chat/completions`. Both routes require
+an independent bearer token supplied through `FIOS_INFERENCE_API_KEY` as 64 lowercase hex
+characters. Supply the token to the client through its credential configuration.
+
+Start the API from the repository with the native chat bridge port and key file for this install.
+
+```sh
+PYTHONPATH=src python -m backend.inference_api --port 8751 \
+  --bridge-port 8744 --bridge-key .fios/installed-chat/chat-bridge.key
+```
+
+Use `http://127.0.0.1:8751/v1` with an OpenAI Chat Completions client. For Pi, select the
+`openai-completions` provider type and use `--no-tools`. Requests can stream the published answer
+and any reported usage. The native scheduler and publication policy govern each completion.
+Requests use temporary native conversations that the API deletes after completion or cancellation.
+A request for an inactive or unavailable alias returns HTTP 503. Native tool calls and
+per-request sampling controls require additional runtime support.
