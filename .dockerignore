@@ -16,6 +16,8 @@ src/frontend/**
 !src/frontend/style.css
 
 !src/backend/chat_bridge.py
+!src/backend/coding_images.py
+!src/backend/enrollment.py
 !src/frontend/chat.html
 !src/frontend/chat-sidebar.html
 !src/frontend/chat-cluster-settings.html
