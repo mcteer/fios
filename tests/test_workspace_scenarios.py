@@ -154,6 +154,9 @@ class ImageRunner:
 class WorkspaceScenarios(EnrolledStudioFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
+        # The fixture advances in whole seconds. Use an exact origin so the
+        # idle eviction check reaches its boundary on every runner.
+        self.elapsed = int(self.elapsed) + 1
         self.scheduler.dispatch.policy_revision = POLICY
         self.memory_bytes = 2 * max(RESEARCH_FLOOR, HEADROOM)
         self.callsign = "Lark-" + uuid4().hex[:8]
