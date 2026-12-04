@@ -50,7 +50,7 @@ class ResidentRuntime(NativeRuntime):
         # the controller even when their model processes are not yet loaded.
         if pressure != "normal" or available < (12 if loading else 5) * 1024**3:
             raise Rejected("runtime_memory_pressure", 503)
-        if process is not None and footprint(process.pid)[1] >= 6_000_000_000:
+        if process is not None and footprint(process.pid)[1] >= 24_000_000_000:
             raise Rejected("runtime_memory_budget", 503)
 
     def arm(self):
@@ -108,7 +108,7 @@ class ResidentRuntime(NativeRuntime):
             raise
 
     def generate(self, revision, messages, input_limit, output_limit, deadline, *,
-                 preserve_context=False, reject_truncated=False, thinking=None):
+                 preserve_context=False, reject_truncated=False, thinking=None, tools=None):
         from backend.model_catalog import RESEARCH_ALIAS, RESEARCH_DEFAULT_THINKING, thinking_settings
         from .harness import run_text
 
@@ -117,6 +117,9 @@ class ResidentRuntime(NativeRuntime):
         if self.interrupted.is_set():
             raise Rejected("fenced", 409)
         profile = self.profile_document
+        if tools is not None and (self.entry != "mlx_vlm.server"
+                                  or profile["settings"].get("structured_tools") is not True):
+            raise Rejected("runtime_tools_unavailable", 409)
         if thinking is None and profile["alias"] == RESEARCH_ALIAS and profile["settings"].get("thinking_budgets"):
             thinking = RESEARCH_DEFAULT_THINKING
         limits = thinking_settings(profile, thinking) if thinking is not None else None
@@ -131,8 +134,11 @@ class ResidentRuntime(NativeRuntime):
                 options["chat_template_kwargs"] = {"enable_thinking": True}
             if limits:
                 options.update(enable_thinking=True, reasoning_effort=limits[0], thinking_budget=limits[1])
-            body = json.dumps(dict(messages=transcript, max_tokens=output_limit, stream=True,
-                                   temperature=self.temperature, stream_options={"include_usage": True}, **options)).encode("ascii")
+            request = dict(messages=transcript, max_tokens=output_limit, stream=True,
+                           temperature=self.temperature, stream_options={"include_usage": True}, **options)
+            if tools is not None:
+                request["tools"] = tools
+            body = json.dumps(request).encode("ascii")
             if len(body) > 256 * 1024:
                 raise Rejected("too_large", 413)
             remaining = deadline - self.clock()

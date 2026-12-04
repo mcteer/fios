@@ -638,3 +638,26 @@ Edge B then passed the live attachment loop. All eight fixture cells
 now have a live pass, with earlier failures retained as reliability
 evidence. The renderer used for this matrix is deterministic. The real
 Z-Image-Turbo workflow and end-to-end reliability remain open.
+
+## Local authentication gate deferred
+
+The loopback inference API currently runs without a client API key while the
+local harness is being developed. It must remain bound to `127.0.0.1` and
+must not be exposed beyond the local machine. Before adding another client or
+exposing the listener on a non-loopback interface, restore independent bearer
+authentication, credential provisioning and rotation, then requalify the
+authenticated request path.
+
+## Studio residency correction
+
+Configured Studio inference now selects the resident runtime by default, even
+when an older launch plist omitted `--resident-text`. The scheduler's existing
+five-minute idle eviction remains authoritative. Existing hosts need the
+one-time `scripts/enable-studio-resident-runtime` helper run with local sudo;
+future signed activations include the explicit flag.
+
+The first live resident restart also exposed that the prior signed
+`ResidentRuntime` lacked the `tools` keyword used by coding requests. The
+source implementation now accepts qualified structured tools and includes them
+in the resident request body; this requires the next signed worker artifact
+before live fx/Pi tool calls can be considered fixed.

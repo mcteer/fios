@@ -107,7 +107,7 @@ Native inference and checker workers use the Pydantic AI slim dependency set. Us
 
 Type a message and select **Send**. fios uses the request to choose chat, coding, image generation or research when the corresponding route is available. Before a standard web search, fios shows the exact query and its recipient for confirmation. Chat settings are in the composer's plus menu.
 
-The native enrollment service enables chat only with a private inference key, a loopback policy port, and a pinned policy revision. The UI receives its separate bridge key. Record an operator-reviewed qualification report with `model-record`, then use `model-promote` with the expected current revision. Use `model-withdraw` to fence affected work. Compare the artifacts and reports against the qualification criteria before importing them. [Qualification and rollback procedure](specs/004-private-chat-coding/quickstart.md)
+The native enrollment service enables chat only with a private inference key, a loopback policy port, and a pinned policy revision. The default staged chat model is `VisualInference/Qwen4-35B-A3B-MLX-2bit-24GB`; it must still be locally staged and independently qualified before promotion. The UI receives its separate bridge key. Record an operator-reviewed qualification report with `model-record`, then use `model-promote` with the expected current revision. Use `model-withdraw` to fence affected work. Compare the artifacts and reports against the qualification criteria before importing them. [Qualification and rollback procedure](specs/004-private-chat-coding/quickstart.md)
 
 Run `make chat-test` for portable verification. On fios-core, `make chat-acceptance` exercises the browser API against an isolated OrbStack UI and native test service, replaces the UI container and verifies that chat history reopens. It cleans up the run-owned container and image. Runtime measurement and promotion have their own gates. [Spec 4 qualification guide](specs/004-private-chat-coding/quickstart.md)
 
@@ -187,9 +187,9 @@ Spec 010 passed isolated qualification with Qwen3-32B on Studio B, including a l
 ### Local Studio inference API
 
 The opt-in inference API listens on IPv4 loopback. It exposes qualified Studio aliases through
-`GET /v1/models` and accepts text requests at `POST /v1/chat/completions`. Both routes require
-an independent bearer token supplied through `FIOS_INFERENCE_API_KEY` as 64 lowercase hex
-characters. Supply the token to the client through its credential configuration.
+`GET /v1/models` and accepts text requests at `POST /v1/chat/completions`. Because it binds only
+to loopback, the local harness uses the API without a separate credential. Do not expose this
+listener beyond the local machine.
 
 Start the API from the repository with the native chat bridge port and key file for this install.
 

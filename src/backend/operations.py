@@ -428,7 +428,8 @@ class Operations:
             db.execute("DELETE FROM operation_release_holds WHERE operation=?", (operation,))
 
     def remote_release(self, host, session, key, receipt, *, ready_at, invalidate):
-        from .release_mailbox import COMMAND, FIELDS, RECEIPT, verify as verify_release
+        from .release_mailbox import (COMMAND, FIELDS, RECEIPT, RELEASE_REQUEST_SECONDS,
+                                      verify as verify_release)
 
         with self.jobs.transaction() as db:
             confirmed = verify_release(receipt, key, RECEIPT, host) if receipt is not None else None
@@ -452,7 +453,7 @@ class Operations:
                     self.release_result(db, op, row, "succeeded", "release_staged",
                                         staged=(request["revision"], request["previous"], confirmed["component"]))
                     return {}
-                if row["session"] != session or now >= row["issued"] + 30:
+                if row["session"] != session or now >= row["issued"] + RELEASE_REQUEST_SECONDS:
                     self.release_result(db, op, row, "expired", "release_request_expired")
                     return {}
             if matches:
@@ -486,7 +487,7 @@ class Operations:
                         issued=now, expires=now + 6, confirm=True), key)}
             # A replacement worker may carry back the existing journal result.
             # It cannot use its new session to start a previously pending switch.
-            window = (row["issued"], row["issued"] + 30) if session == row["session"] else (now - 2, now - 1)
+            window = (row["issued"], row["issued"] + RELEASE_REQUEST_SECONDS) if session == row["session"] else (now - 2, now - 1)
             return {"release": sign(COMMAND, fixed | dict(issued=window[0], expires=window[1], confirm=False), key)}
 
     def reconcile_drains(self, db):

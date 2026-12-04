@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+
+# Apply the reversible launchd correction to the already-running Studio
+# workers. The release path also carries this flag; this helper is only for
+# bringing existing installations into that state without waiting for the
+# next signed release.
+repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+remote_script=$repo/scripts/enable-studio-resident-remote.py
+test -f "$remote_script"
+
+for host in fios-edge-a.local fios-edge-b.local
+do
+  scp -q "$remote_script" "mcteer@$host:/tmp/fios-enable-studio-resident.py"
+  ssh -t -o StrictHostKeyChecking=yes "mcteer@$host" 'sudo /usr/bin/python3 /tmp/fios-enable-studio-resident.py; rc=$?; /bin/rm -f /tmp/fios-enable-studio-resident.py; exit "$rc"'
+done
+
+echo "Both Studio workers now use the resident runtime; the scheduler retains models for five minutes of idle time."

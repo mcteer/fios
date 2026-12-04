@@ -101,9 +101,9 @@ def completion_request(body):
 
 
 class InferenceServer(ThreadingHTTPServer):
-    def __init__(self, port, bridge, token):
+    def __init__(self, port, bridge, token=None):
         self.bridge = bridge
-        self.authorization = ("Bearer " + token).encode("ascii")
+        self.authorization = (("Bearer " + token).encode("ascii") if token else None)
         self.slots = BoundedSemaphore(2)
         super().__init__(("127.0.0.1", port), InferenceHandler)
 
@@ -157,7 +157,8 @@ class InferenceHandler(BaseHTTPRequestHandler):
         if self.headers.get("Origin") is not None or len(supplied_hosts) != 1 or supplied_hosts[0] not in hosts:
             raise BridgeError("forbidden", 403)
         values = self.headers.get_all("Authorization", [])
-        if len(values) != 1 or not compare_digest(values[0].encode("latin-1"), self.server.authorization):
+        if self.server.authorization is not None and (
+                len(values) != 1 or not compare_digest(values[0].encode("latin-1"), self.server.authorization)):
             raise BridgeError("unauthorized", 401)
 
     def do_GET(self):
@@ -374,11 +375,11 @@ def main():
     parser.add_argument("--bridge-port", type=int, required=True)
     parser.add_argument("--bridge-key", type=Path, required=True)
     args = parser.parse_args()
-    token = os.environ.get("FIOS_INFERENCE_API_KEY", "")
-    if len(token) != 64 or any(character not in "0123456789abcdef" for character in token):
-        parser.error("FIOS_INFERENCE_API_KEY must contain a 32-byte hex token")
+    token = os.environ.get("FIOS_INFERENCE_API_KEY")
+    if token is not None and (len(token) != 64 or any(character not in "0123456789abcdef" for character in token)):
+        parser.error("FIOS_INFERENCE_API_KEY must contain a 32-byte hex token when supplied")
     bridge = ChatBridge(args.bridge_port, args.bridge_key)
-    if compare_digest(token, bridge.token):
+    if token is not None and compare_digest(token, bridge.token):
         parser.error("The API token and native bridge key must be independent")
     with InferenceServer(args.port, bridge, token) as server:
         server.serve_forever()

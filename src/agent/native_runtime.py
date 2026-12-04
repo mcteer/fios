@@ -22,7 +22,7 @@ from .inference import generate_text, generate_tool_completion
 
 def verify_model_manifest(model, files):
     """Verify the complete local set before a native serving process can load it."""
-    recognized = {".json", ".jinja", ".model", ".safetensors", ".txt"}
+    recognized = {".json", ".jinja", ".model", ".rows", ".safetensors", ".txt"}
     if not isinstance(files, dict) or not files or len(files) > 256:
         raise ValueError("Expected a pinned local model file manifest")
     staged = {path.name for path in model.iterdir() if path.suffix in recognized}
@@ -278,11 +278,17 @@ class NativeRuntime:
             return self.check_research_prompt(messages, limit, deadline)
         # The OpenAI wire uses a JSON string for arguments. The pinned
         # tokenizer template expects the corresponding argument object.
-        code = (
+        tokenizer_loader = (
+            "from pathlib import Path\n"
+            "from mlx_vlm.utils import load_tokenizer\n"
+            "tokenizer=load_tokenizer(Path(sys.argv[1]))\n"
+            if self.entry == "mlx_vlm.server" else
             "from transformers import AutoTokenizer\n"
-            "import json,sys\n"
             "tokenizer=AutoTokenizer.from_pretrained(sys.argv[1],local_files_only=True,"
             "trust_remote_code=False)\n"
+        )
+        code = (
+            "import json,sys\n" + tokenizer_loader +
             "payload=json.load(sys.stdin)\n"
             "messages=payload['messages']\n"
             "tools=payload['tools']\n"

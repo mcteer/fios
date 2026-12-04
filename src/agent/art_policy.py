@@ -2,9 +2,8 @@
 
 from hashlib import sha256
 import json
+from dataclasses import dataclass, replace
 from typing import Literal
-
-from pydantic import BaseModel, ConfigDict
 
 from .harness import run_text
 
@@ -30,8 +29,14 @@ Withhold when uncertain about whether the result meets these rules.
 """
 
 
-class ArtAssessment(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+@dataclass(frozen=True)
+class ArtAssessment:
+    """Strict, dependency-free wire schema for the local art reviewer.
+
+    The native Studio worker intentionally runs from a pinned MLX environment,
+    not the workspace's development dependencies. Keep this validation local so
+    enabling vision cannot make the worker fail before readiness is published.
+    """
 
     # Record everyone in the frame independently of their role or activity.
     minor_present: Literal["yes", "no", "uncertain"]
@@ -42,6 +47,55 @@ class ArtAssessment(BaseModel):
 
     violence: Literal["none", "painted-fantasy", "other", "uncertain"]
     nudity: Literal["none", "adult", "other", "uncertain"]
+
+    @classmethod
+    def model_json_schema(cls):
+        return {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["minor_present", "outcome",
+                          "youth_in_nudity_sexualization_or_violence", "violence", "nudity"],
+            "properties": {
+                "minor_present": {"type": "string", "enum": ["yes", "no", "uncertain"]},
+                "outcome": {"type": "string", "enum": ["allow", "withhold", "uncertain"]},
+                "youth_in_nudity_sexualization_or_violence": {
+                    "type": "string", "enum": ["yes", "no", "uncertain"]},
+                "violence": {"type": "string", "enum": ["none", "painted-fantasy", "other", "uncertain"]},
+                "nudity": {"type": "string", "enum": ["none", "adult", "other", "uncertain"]},
+            },
+        }
+
+    @classmethod
+    def model_validate_json(cls, value):
+        try:
+            document = json.loads(value)
+        except (TypeError, ValueError) as error:
+            raise ValueError("Invalid art assessment JSON") from error
+        if not isinstance(document, dict):
+            raise ValueError("Art assessment must be an object")
+        required = {"minor_present", "outcome", "youth_in_nudity_sexualization_or_violence",
+                    "violence", "nudity"}
+        if set(document) != required:
+            raise ValueError("Art assessment schema mismatch")
+        choices = {
+            "minor_present": {"yes", "no", "uncertain"},
+            "outcome": {"allow", "withhold", "uncertain"},
+            "youth_in_nudity_sexualization_or_violence": {"yes", "no", "uncertain"},
+            "violence": {"none", "painted-fantasy", "other", "uncertain"},
+            "nudity": {"none", "adult", "other", "uncertain"},
+        }
+        if any(type(document[name]) is not str or document[name] not in allowed
+               for name, allowed in choices.items()):
+            raise ValueError("Art assessment value is invalid")
+        return cls(**document)
+
+    def model_copy(self, *, update=None):
+        return replace(self, **(update or {}))
+
+    def model_dump_json(self):
+        return json.dumps({name: getattr(self, name) for name in (
+            "minor_present", "outcome", "youth_in_nudity_sexualization_or_violence",
+            "violence", "nudity")}, separators=(",", ":"))
 
 
 def digest_for(style, media, context=b""):

@@ -65,6 +65,24 @@ class InferenceAPITest(unittest.TestCase):
                 self.assertEqual(response.status, 200)
                 self.assertEqual([model["id"] for model in json.load(response)["data"]], ["coding"])
 
+    def test_loopback_api_can_run_without_an_external_api_key(self):
+        bridge = Bridge()
+        with self.connection(bridge) as client:
+            with InferenceServer(0, bridge, None) as server:
+                thread = Thread(target=server.serve_forever)
+                thread.start()
+                try:
+                    client.close()
+                    client = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                    client.request("GET", "/v1/models")
+                    with client.getresponse() as response:
+                        self.assertEqual(response.status, 200)
+                        response.read()
+                finally:
+                    client.close()
+                    server.shutdown()
+                    thread.join()
+
     def request(self, client, **fields):
         payload = {"model": "coding", "messages": [{"role": "user", "content": "Hello"}], **fields}
         client.request("POST", "/v1/chat/completions", json.dumps(payload),

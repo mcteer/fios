@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+bundle="$root/.fios/coding-vision/unsigned-cd9566dffc15d57ad6e4199dd0c64288fdae93e3cac49398978d5bda9a3c325a"
+for edge in a b; do
+    echo "=== Edge-$edge ==="
+    ssh -t -o StrictHostKeyChecking=yes "mcteer@fios-edge-$edge.local" \
+        "sudo /bin/sh -c 'echo --active--; readlink \"/Library/Application Support/fios/native-releases/active/native-worker\"; echo --ready--; cat \"/Library/Application Support/fios/native-releases/readiness/native-worker/process.json\" 2>&1 || true; echo --launchd--; /bin/launchctl print system/local.fios.worker; echo --worker-error--; tail -160 /Users/mcteer/.fios/installed-operations/local.fios.worker.error.log'"
+done
+echo "=== Controller operation state ==="
+PYTHONPATH="$root/src" "$root/.fios/workspace-ci/bin/python" -B -m backend.enroll \
+    --socket "$root/.fios/installed-operations/state/operator.sock" operations-status

@@ -504,7 +504,7 @@ class LocalReleases:
                 state = activator.reconcile(
                     operation, confirmed=fresh(pending["host"], pending["changed_at"], component))
             elif reason == "stage_pending":
-                if operations.jobs.wall() >= pending["created_at"] + 30:
+                if operations.jobs.wall() >= pending["created_at"] + 180:
                     operations.finish_release(operation, "expired", "release_request_expired")
                     return
                 candidate = catalog.load(request["revision"])
@@ -519,7 +519,7 @@ class LocalReleases:
                 except Rejected as missing:
                     if missing.reason != "unknown_operation":
                         return
-                    if operations.jobs.wall() >= pending["created_at"] + 30:
+                    if operations.jobs.wall() >= pending["created_at"] + 180:
                         operations.finish_release(operation, "expired", "release_request_expired")
                         return
                     candidate = catalog.load(request["revision"])

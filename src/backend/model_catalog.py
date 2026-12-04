@@ -14,12 +14,13 @@ from .pair_trial import PAIR_ONLY, digest, paired_rdma, transport_observation
 LARGE_ALIAS = "large-moe"
 RESEARCH_ALIAS = "deep-research"
 NARRATOR_ALIAS = "narrator"
+DEFAULT_CHAT_MODEL = "VisualInference/Qwen4-35B-A3B-MLX-2bit-24GB"
 RESEARCH_DEFAULT_THINKING = "high"
 RESEARCH_FLOOR = 32 * 1024**3
 LARGE_DEADLINE = 900
 ALIASES = ("general-chat", "coding", "paired-coding", LARGE_ALIAS)
 MODEL_ALIASES = (*ALIASES, RESEARCH_ALIAS)
-MINI_CEILING = 6_000_000_000
+MINI_CEILING = 24_000_000_000
 FLASH_NEXT_INSTRUCT = "flash-next-instruct"
 THINKING_EFFORTS = {"low": "low", "medium": "medium", "high": "xhigh", "extra-high": "xhigh"}
 
@@ -96,6 +97,10 @@ class Profile:
         fields = digests | {"alias", "host_class", "license", "context", "output", "settings"}
         if not isinstance(document, dict):
             raise Rejected("invalid_profile")
+        # Older profiles predate the upstream identifier; new staged profiles
+        # retain it as part of the immutable model identity.
+        if "model_id" in document:
+            fields.add("model_id")
         alias = document.get("alias")
         large = alias == LARGE_ALIAS
         research = alias == RESEARCH_ALIAS
@@ -119,6 +124,10 @@ class Profile:
                         RESEARCH_ALIAS: "m3-ultra-studio", NARRATOR_ALIAS: "m3-ultra-studio"}
         if not isinstance(alias, str) or alias not in host_classes or (
                 host_classes[alias] != document["host_class"]):
+            raise Rejected("invalid_profile")
+        if "model_id" in document and (
+                not isinstance(document["model_id"], str)
+                or re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", document["model_id"]) is None):
             raise Rejected("invalid_profile")
         for name in digests:
             value = document[name]

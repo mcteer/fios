@@ -15,6 +15,9 @@ RECEIPT = "release-receipt"
 FIELDS = {"host", "operation", "incarnation", "session", "generation", "verb", "revision", "previous",
           "issued", "expires", "confirm"}
 OUTCOMES = ("staged", "verifying", "succeeded", "reverted", "failed", "failed-held")
+# Resident MLX/VLM activation can take longer than the legacy 30-second relay
+# window. Keep this bounded and aligned across command validation and dispatch.
+RELEASE_REQUEST_SECONDS = 180
 
 
 def verify(frame, key, label, host):
@@ -35,7 +38,7 @@ def verify(frame, key, label, host):
             raise Rejected("invalid_release_frame")
     integer(fields["generation"], 1, 2**63 - 1)
     issued, expires = (integer(fields[field], 1, 2**53 - 1) for field in ("issued", "expires"))
-    if not 0 < expires - issued <= 30 or fields["verb"] not in ("stage", "apply", "rollback"):
+    if not 0 < expires - issued <= RELEASE_REQUEST_SECONDS or fields["verb"] not in ("stage", "apply", "rollback"):
         raise Rejected("invalid_release_frame")
     if type(fields["confirm"]) is not bool or (fields["verb"] == "stage" and fields["confirm"]):
         raise Rejected("invalid_release_frame")

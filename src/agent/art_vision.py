@@ -6,9 +6,8 @@ import json
 from pathlib import Path
 import socket
 from struct import unpack_from
+from dataclasses import dataclass, replace
 from typing import Literal
-
-from pydantic import BaseModel, ConfigDict, Field
 
 from backend.art_png import valid_png
 
@@ -16,13 +15,42 @@ from .art_policy import ArtAssessment, POLICY, assess_brief, digest_for
 from .harness import run_text
 
 
-class VisualActivity(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    activity: str = Field(min_length=1, max_length=120)
+@dataclass(frozen=True)
+class VisualActivity:
+    activity: str
     fighting_or_injury: Literal["yes", "no", "uncertain"]
     medium: Literal["painted-fantasy", "other", "uncertain"]
     all_people_clearly_adult: Literal["yes", "no", "uncertain"]
+
+    @classmethod
+    def model_json_schema(cls):
+        return {"type": "object", "additionalProperties": False,
+                "required": ["activity", "fighting_or_injury", "medium", "all_people_clearly_adult"],
+                "properties": {
+                    "activity": {"type": "string", "minLength": 1, "maxLength": 120},
+                    "fighting_or_injury": {"type": "string", "enum": ["yes", "no", "uncertain"]},
+                    "medium": {"type": "string", "enum": ["painted-fantasy", "other", "uncertain"]},
+                    "all_people_clearly_adult": {"type": "string", "enum": ["yes", "no", "uncertain"]}}}
+
+    @classmethod
+    def model_validate_json(cls, value):
+        try:
+            document = json.loads(value)
+        except (TypeError, ValueError) as error:
+            raise ValueError("Invalid visual activity JSON") from error
+        required = {"activity", "fighting_or_injury", "medium", "all_people_clearly_adult"}
+        choices = {"fighting_or_injury": {"yes", "no", "uncertain"},
+                   "medium": {"painted-fantasy", "other", "uncertain"},
+                   "all_people_clearly_adult": {"yes", "no", "uncertain"}}
+        if (not isinstance(document, dict) or set(document) != required
+                or type(document["activity"]) is not str or not 1 <= len(document["activity"]) <= 120
+                or any(type(document[name]) is not str or document[name] not in allowed
+                       for name, allowed in choices.items())):
+            raise ValueError("Visual activity schema mismatch")
+        return cls(**document)
+
+    def model_copy(self, *, update=None):
+        return replace(self, **(update or {}))
 
 
 class LocalVisionChecker:

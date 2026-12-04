@@ -73,7 +73,11 @@ class LaunchdAdapter(NativeTreeAdapter):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=min(8, remaining))
 
     def verify_readiness(self, artifact, remaining):
-        deadline = elapsed() + min(remaining, 10)
+        # MLX/VLM workers may spend tens of seconds loading a resident model
+        # before publishing their readiness attestation. The signed release
+        # manifest already bounds the total activation health window; use a
+        # bounded slice of that window here instead of failing at 10 seconds.
+        deadline = elapsed() + min(remaining, 90)
         while elapsed() < deadline:
             try:
                 state = subprocess.run([LAUNCHCTL, "print", self.service], text=True, capture_output=True,

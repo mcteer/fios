@@ -756,6 +756,13 @@ class InferenceWorker:
         return answer, usage, {}
 
 
+def resident_runtime_requested(args):
+    """Return whether this host must retain its configured inference model."""
+    return (getattr(args, "resident_text", False)
+            or (args.node in ("studio-a", "studio-b")
+                and args.inference_config is not None))
+
+
 def run_host(args, observe):
     """Run an explicitly configured native Mini or Studio execution worker."""
     import os
@@ -773,7 +780,13 @@ def run_host(args, observe):
 
     if args.runtime_state is None:
         raise ValueError("Specify a private worker runtime state directory")
-    resident_text = getattr(args, "resident_text", False)
+    # Studio inference must retain its configured model between jobs. The
+    # scheduler owns the five-minute idle eviction policy; falling back to the
+    # one-shot runtime here would unload weights after every request and make
+    # the scheduler's resident state permanently empty. Keep the explicit
+    # flag for Mini and legacy callers, while making configured Studio workers
+    # resident by default.
+    resident_text = resident_runtime_requested(args)
     native = None
     if resident_text:
         from .resident_mlx import ResidentRuntime

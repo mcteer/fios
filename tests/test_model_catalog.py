@@ -55,6 +55,13 @@ class ProfileTests(unittest.TestCase):
         self.assertNotEqual(profile.revision, next_profile.revision)
         self.assertEqual(profile.document()["settings"]["temperature"], 0)
 
+    def test_chat_profile_can_pin_upstream_model_identifier(self):
+        from backend.model_catalog import DEFAULT_CHAT_MODEL, Profile
+
+        profile = self.manifest()
+        profile["model_id"] = DEFAULT_CHAT_MODEL
+        self.assertEqual(Profile.parse(profile).document()["model_id"], DEFAULT_CHAT_MODEL)
+
     def test_reasoning_budgets_require_a_studio_profile_and_answer_headroom(self):
         from backend.model_catalog import Profile, thinking_settings
 
