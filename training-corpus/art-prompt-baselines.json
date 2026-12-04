@@ -1,0 +1,632 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "species",
+      "key": "goliath-man",
+      "revision": 6,
+      "status": "owner-approved",
+      "prompt": "A massive, adult man of giant stature, with anatomy modeled on a broad-jawed clean-shaven human male. Humanlike brow, normal facial planes and small rounded ears. Heavy shoulders and thick neck and upper arms show the scale. Cool living slate-gray skin on face, scalp, ears, neck, arms and hands. Clear flat charcoal birthmarks in separated broad, flowing bands over the bald scalp, temple and cheek, with gray flesh visible between lines. Keep the base naturally slate-gray like a monochrome portrait of living skin. Put the darker gray in two visible curved bands, with the base gray clearly visible between them as they cross from scalp to temple and upper cheek. The neck is clearly thicker than before, with heavy trapezius rising into the sides of the neck beneath the jaw and into broad shoulders. Keep the adult human skull shape."
+    },
+    {
+      "kind": "species",
+      "key": "goliath-woman",
+      "revision": 2,
+      "status": "approved-with-revisions",
+      "prompt": "A towering muscular adult woman with large arms, shoulders and thighs, normal rounded ears and an adult face. Cool gray living skin continues uninterrupted down face, body and hands. Clearly distinct flat charcoal markings over cheek and arm. Use a nearby same-plane adult for height when the brief permits. Keep the even living blue-gray base from face through fingertips, with distinct charcoal bands sweeping over temples and muscular upper arm. Use pale braids and a strong mature face when called for by the brief."
+    },
+    {
+      "kind": "species",
+      "key": "orc",
+      "revision": 11,
+      "status": "owner-approved",
+      "prompt": "Lean, muscular adult with a broad strong shoulder frame, distinctly tapered waist, thick neck and dark living olive or slate-gray skin across face, ears, neck and hands. Heavy angular orc brow, deep-set eyes, broad flattened nose, powerful squared jaw and short pointed ears. A relaxed mouth with a naturally pronounced underbite. Two curved ivory lower tusks project upward from inside the extreme mouth corners, exposing modest arcs about halfway from the resting mouth line to the nostril. The lower lip curves in a shallow scallop in front of both roots, and the upper lip meets the inner side of each tooth. Lips touch across the center, hiding the ordinary teeth. Use unnaturally pale or white skin only when specifically requested."
+    },
+    {
+      "kind": "species",
+      "key": "half-orc",
+      "revision": 13,
+      "status": "owner-approved",
+      "prompt": "Lean muscular adult with a defined waist and shoulders and muted living slate-gray skin with olive undertones, consistent on face, ears, neck and hands. A distinctly orcish face with a projecting square lower jaw, wide angular cheekbones, a broad nose, deep-set eyes beneath a heavy angular brow, and short ears with clearly pointed outer tips. A relaxed nearly closed mouth with a mild underbite. Two modest, subtly curved lower tusks emerge at the exact lip junction at the mouth corners. The exposed tips are matte, low-saturation gray-beige with gentle shading close in value to the surrounding skin. The near lower lip covers the root in front and the upper lip meets its inner edge, with no bare skin between the ivory and mouth corner. Keep the center lips touching over the ordinary teeth. Pale or white skin only when specifically requested."
+    },
+    {
+      "kind": "species",
+      "key": "dragonborn",
+      "revision": 7,
+      "status": "owner-approved",
+      "prompt": "Compact deep draconic head with a short broad blunt muzzle, closed hinged jaw and swept crest ridges. Show real solid swept-back horns as distinct silhouettes rooted at the skull; keep the horns visible at the chosen angle and distinct from the smaller crest scales. Scales continue across the whole face, throat, hands and other exposed areas. Match the scene’s complexion and age. Proportion the muzzle to the cranium and neck. A silver adult male has a substantial broad muzzle with a visible projecting nose bridge. Keep a compact profile where the individual calls for it. Draconic forepaws and feet are plated continuously in overlapping scales, with thick jointed, tapered digits ending in compact curved keratin talons. Keep the reptile structure through the base of each digit. Show both unshod taloned feet when the scene calls for full length. Keep the normal grip and digit count. The crown and back of the head wear only a close crest of hard overlapping scales and small bony plates by default."
+    },
+    {
+      "kind": "city",
+      "key": "sigil",
+      "revision": 2,
+      "status": "owner-approved",
+      "prompt": "A metropolis along the inner face of a vast ring. Let an inhabited arc with clustered roofs, towers, windows and occupied stone arcades curve diagonally through sky beyond the lower neighborhoods. Distinct depth between near stone, mid-distance buildings and far mist. Buildings hang along the inner rim over an open void; connect their windows, narrow roofs, balconies and occupied streets across depth. Keep near stone weathered and warmer than the cool distant tiers."
+    },
+    {
+      "kind": "city",
+      "key": "port-nyanzaru",
+      "revision": 2,
+      "status": "owner-approved",
+      "prompt": "A densely terraced tropical trading port with separate foreground quay, working docks, layered hillside wards and jungle ridges. Many small masts and red-tiled awnings, palms and distant waterside terraces. Keep architecture readable in middle distance with softer haze farther away. Working docks are visibly occupied. Stepped distinct buildings and small red tiled awnings climb the hills, and broad waterfalls cut the far jungle cliffs. Warm textured stone and uneven highlights in the middle distance, with the strongest haze on the far cliffs."
+    },
+    {
+      "kind": "species",
+      "key": "gnome",
+      "revision": 8,
+      "status": "reviewed-anatomy",
+      "prompt": "Small adult, roughly three feet tall and about half the height of an ordinary adult human. Lean compact adult torso with a defined waist, short neck and shoulders, short arms, and knee joints close to the ground. Keep mature facial features appropriate to the small head and compact body. Mature facial planes, naturally sized eyes and small ears with delicately tapered tips. Give them natural variety in age, hair and face. Use a familiar prop or an adult sharing the same ground plane to show their small scale when the composition allows. For a full-body scene show the short figure against a familiar prop on the same paving, with the prop coming high enough to establish gnome stature. A fitted waist, light shoulders, compact hips and short lower legs maintain the lean body."
+    },
+    {
+      "kind": "species",
+      "key": "aasimar",
+      "revision": 9,
+      "status": "reviewed-anatomy",
+      "prompt": "Adult with the ears and features of their mortal ancestry. The default humanlike aasimar has small ears with fully rounded upper rims sitting close to the head. Soft, low-intensity light within the gold-white or soft ivory irises, on each eye equally, with no visible pupils and with naturally shaped eyelids. The glow stays within the iris. Pale rim light on hair can support the celestial look. For this celestial look, the matched interior tones are soft ivory-white across both eyes, naturally bounded by the lids."
+    },
+    {
+      "kind": "species",
+      "key": "shadar-kai",
+      "revision": 2,
+      "status": "reviewed-anatomy",
+      "prompt": "Pale ash-gray face and matching hands, exactly human-size almond-shaped eyes where the entire sclera and iris are black apart from a small natural reflection, and long tapered ears. Grounded adult facial planes and body. For a dark-haired character, tie the hair behind the ears so at least one natural elven point reads in profile. Highlight the dark eyes at the eye surface and the hands with a consistent ash gray."
+    },
+    {
+      "kind": "species",
+      "key": "dwarf",
+      "revision": 3,
+      "status": "reviewed-anatomy",
+      "prompt": "Compact, heavily built adult about four to four and a half feet tall. Very broad shoulders, a deep barrel chest and a strong torso above short sturdy legs. Thick neck, broad hands, short substantial forearms and compact shins. A broad adult face with a defined brow, wide cheekbones, a broad nose and square jaw. Fully rounded human-shaped ears with a smooth curved upper rim close to the head. Hair can fall naturally over the ear. Keep the characteristic face and body clear even when a beard is present. Adapt the hair and beard to the person."
+    },
+    {
+      "kind": "species",
+      "key": "halfling",
+      "revision": 5,
+      "status": "reviewed-anatomy",
+      "prompt": "Mature halfling with compact adult torso, short legs and forearms, about half ordinary adult human height. Plainly oversized feet for that small body, typically bare with a clearly long and wide forefoot, broad natural toes and stable heels. Fine short hair grows on the upper foot only. Show the full bare feet grounded when framing permits. If the user requests shoes, the shoes follow the same foot proportions. Small ears, largely round with a subtle upper-rim taper."
+    },
+    {
+      "kind": "species",
+      "key": "tiefling",
+      "revision": 2,
+      "status": "reviewed-anatomy",
+      "prompt": "Age-appropriate humanoid proportions, with Small and Medium options in the revised rules. When horned, each horn roots in the skull and curves continuously to one smoothly tapered intact tip. Show both attachments. Choose eyes and teeth for the legacy. Humanoid rib cage and pelvis; where present, a muscular tail emerges from the base of the spine. Articulated humanoid hands, elbows and knees. Carry the complexion from face to hands and feet. For the muted russet woman, establish an adult natural face and deep brown-red skin, curly hair, the paired horns fully rooted at the skull, and a thin visible tail."
+    },
+    {
+      "kind": "style",
+      "key": "medieval-oil",
+      "revision": 3,
+      "status": "owner-approved",
+      "prompt": "Naturalistic tabletop fantasy hand-brushed oil painting. Bond colors with visible directional bristle marks, overlapping scumbles and broken strokes of pigment across cloth, hair, sky, weathered stone and water. On skin and metal keep highlights small, irregular and matte enough that the material remains visibly painted. Preserve crisp drawn edges around eyes, mouths, hands and equipment and use broader strokes elsewhere. Separate planes with warm and cool glaze, distinct middle-distance structures and progressively softer far haze. Keep the reference scene’s lighting and density."
+    },
+    {
+      "kind": "weapon",
+      "key": "trident",
+      "revision": 1,
+      "status": "reviewed-weapon",
+      "prompt": "A long straight wooden shaft with one steel fork head presenting exactly three separate pointed tines. The center tine is straight and a little longer; two matching outer tines flank it. All three share one base."
+    },
+    {
+      "kind": "weapon",
+      "key": "quarterstaff",
+      "revision": 1,
+      "status": "reviewed-weapon",
+      "prompt": "A long unbladed straight wooden staff of nearly even thickness, with softly rounded ends and visible grain."
+    },
+    {
+      "kind": "weapon",
+      "key": "dagger",
+      "revision": 1,
+      "status": "reviewed-weapon",
+      "prompt": "A very small straight dagger, with a palm-length triangular double-edged steel blade, small crossguard, compact grip and pommel. Show the whole item in one natural hand grip with the point down."
+    },
+    {
+      "kind": "weapon",
+      "key": "rapier",
+      "revision": 1,
+      "status": "reviewed-weapon",
+      "prompt": "A straight Renaissance rapier with a needle-thin steel blade and a compact openwork hilt. Several delicate swept silver bars curve around the gripping knuckles, with the hilt and blade continuously joined. Carry it one-handed at rest."
+    },
+    {
+      "kind": "weapon",
+      "key": "longbow",
+      "revision": 1,
+      "status": "reviewed-weapon",
+      "prompt": "A tall traditional wooden longbow at rest with one thin continuous bent stave, a single fine straight string attached tip to tip, and empty space between stave and string. Both tips and the central one-hand grip are visible."
+    },
+    {
+      "kind": "weapon",
+      "key": "halberd",
+      "revision": 1,
+      "status": "reviewed-weapon",
+      "prompt": "An upright halberd with one long wooden shaft and a steel head in profile. A narrow centered spearpoint, a broad crescent axe blade, and a short downward-curving rear hook all attach to one steel collar."
+    },
+    {
+      "kind": "weapon",
+      "key": "greataxe",
+      "revision": 1,
+      "status": "reviewed-weapon",
+      "prompt": "A huge single-bit greataxe with a broad semicircular steel blade taller than the bearer’s head, a small blunt rear cap, and a long straight wooden haft. The broad blade and cap form one attached head."
+    },
+    {
+      "kind": "weapon",
+      "key": "morningstar",
+      "revision": 1,
+      "status": "reviewed-weapon",
+      "prompt": "One compact medieval morningstar laid sideways: a short hand-held wooden baton, terminating in a single round iron ball with short radial spikes. Its rounded plain butt and the ball are entirely in view, with the firm collar visibly joining ball to wood."
+    },
+    {
+      "kind": "weapon",
+      "key": "shortsword",
+      "revision": 1,
+      "status": "reviewed-weapon",
+      "prompt": "One small straight medieval shortsword resting beside an ordinary leather glove for scale. Compact narrow double-edged blade, simple crossguard, one-hand leather grip and plain steel pommel, all continuously joined and fully visible."
+    },
+    {
+      "kind": "weapon",
+      "key": "flail",
+      "revision": 1,
+      "status": "reviewed-weapon",
+      "prompt": "A one-handed flail with a short rigid handgrip ending at an iron ring, one visible articulated chain joined to that ring, and a small metal spiked ball attached to the last link."
+    },
+    {
+      "kind": "weapon",
+      "key": "battleaxe",
+      "revision": 2,
+      "status": "reviewed-weapon",
+      "prompt": "Two equally sized, mirrored crescent blades sit on opposite sides of one dark forged head, with bright edges, subtle engraving, and a dark wood haft with a black leather grip."
+    }
+  ],
+  "passing_renders": [
+    {
+      "scope": "full scene",
+      "label": "10-elf-woman",
+      "id": "10-elf-woman-r03",
+      "prompt": "Adult high elf woman at left, thigh-up, pale warm skin, pointed ears and long bound sandy hair, eyes turned to the right. Dark soft fitted brown leather bodice and sleeves with visible stitching and studs, red wool cloak. At waist two hands hold a plain hand-length wooden grip diagonally; its tip links by a small slack iron chain to one compact spiked ball below it. No second head. Closely carved pillar and cloth banner at left. Beyond the stone rail, the City of Brass stretches to the horizon, countless tiers of glinting domes, slender towering spires, rocky balconies, palm silhouettes and distant glowing fire channels. Bright low orange sun reflected in haze, natural depths and minute brass and stone textures. Naturalistic medieval fantasy book illustration, realistic atmospheric perspective and intricate fine-pigment rendering, restrained saturation.",
+      "model": "z-image-turbo",
+      "seed": 4031067227,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "full scene",
+      "label": "24-redwood-ravine",
+      "id": "24-redwood-ravine-r03",
+      "prompt": "Unoccupied redwood ravine. On the left-edge foreground, tall umber redwoods with finely striated deeply fissured bark, warm moss and small fern fronds flank a narrow rough walking trail. Right, an elevated old gray stone bridge with one tall arch crosses the dark rocky gorge, running stream and two white cascading steps visible far underneath. Layered dense conifer forests climb toward jagged misty cliffs. Low amber sun filtered by ragged clouds on the horizon, small warm rim light on distant trees and side of bridge. Cold deep forest greens and muted ochre brown, fine lichen, detail in the layered tree-covered mountains and sharp near wet rock. Naturalistic medieval fantasy book illustration, realistic atmospheric perspective and intricate fine-pigment rendering, restrained saturation.",
+      "model": "z-image-turbo",
+      "seed": 1094657055,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "full scene",
+      "label": "23-glacial-lake",
+      "id": "23-glacial-lake-r04",
+      "prompt": "A detailed medieval oil landscape, no figures. View from worn granite and straw reeds at the shallow turquoise margin of a still wide alpine lake. Half-submerged irregular stepping stones lead in a diagonal from lower left to a tiny island just right of center. The island's ruined square stone tower has a ragged crenellated top open to the sky and low broken foundation walls spreading out at its sides. Behind, a thin horizontal band of ground fog lies entirely between the dark green mountain foothills and the lake. Beyond it three jagged tall gray peaks with snow in high crevices, small side ridges and with faint cloud veiling their bases. Sunbeams break from upper right. Near stone has pitted dark gray lichen, submerged pebbles clearly show; rippled reflections and fine weathered forest edges, subdued glazes and cool dark earth tones.",
+      "model": "z-image-turbo",
+      "seed": 499303862,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "full scene",
+      "label": "03-shadar-kai-woman",
+      "id": "03-shadar-kai-woman-r17",
+      "prompt": "Full figure with every boot and the ground below the boots visible. Naturalistic dark oil scene. On the left a slender adult Shadar-kai woman with slate gray face and hands, entirely black yet normal-shaped eyes, dark wavy loose hair and moderately pointed ears. Charcoal steel ring mail tunic has dense clear rows of fine separate round links across chest shoulders and thighs, dark fabric sleeves and lined black wool cloak. Her lowered hand grips a narrow short triangular steel blade whose tip comes down only to the knee, a tiny plain crossguard. Other hand falls quietly. Old stone column at left edge and wet uneven pavers and low crenellated stone parapet. Well behind on the right the entire immense isolated rocky crag of Castle Ravenloft is seen, with dark forest and fog below the long narrow stone entrance bridge. Slender clustered black Gothic spires, a round subordinate tower and a few tiny amber windows. Dim pale sunlight through heavy gray sky, never bright gold. Highly detailed natural painted charcoal blue and subtle warm stone edges.",
+      "model": "z-image-turbo",
+      "seed": 9702,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "full scene",
+      "label": "21-shadar-kai-man",
+      "id": "21-shadar-kai-man-r36",
+      "prompt": "Naturalistic medieval oil landscape in late golden light. In the far sky at upper right an entire city in the air has the apparent size and atmospheric softness of an ordinary village many miles away. Its skyline is a low extended line of hundreds of little distant roofs with a tall fortified keep. Cloud completely obscures the land beneath its walls. Wide amber haze separates it from the lower city far below, where an arched stone bridge crosses a broad river. Large full-length adult Shadar-kai man at left beside a broken ivy wall, looking slightly right. Humanlike cheeks and brow, black irises and black sclera framed by natural gray eyelids; clear human-size eyes. Cool gray skin on face and bare hands. Dark brown hair tied back away from his clearly visible pointed elven ear. Dark wool cloak, diamond-quilt charcoal coat, sturdy trousers and boots. One hand holds a straight slender plain oak pole upright alongside his boot. Other hand relaxed at hip. Tiny layered roofs and fine warm glazes throughout the vista. Soft late orange light on moss and cloth; broken copper and gray clouds, near hillside empty except moss and rough stone.",
+      "model": "z-image-turbo",
+      "seed": 1643841471,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "full scene",
+      "label": "17-human-woman",
+      "id": "17-human-woman-r42",
+      "prompt": "Naturalistic fine-grained oil illustration. From a rocky cliff, a vast view of bright streaks of thin sunbeams falling at upper right through dark gray high storm cloud onto a distant tiered pale Citadel Adbar. A tall intricate tower and many close-set pale spires stand above successive rings of the huge citadel walls on a far crag, beside hundreds of lower tiny dwellings carved into mountain high above the river, an arched bridge and several little boats below. A large figure fills the left half from head near the top edge to boots near the bottom edge: a full-length human woman with dark brown hair in a braid, wearing blue wool cloak and silver overlapping scale mail across her chest and few knee panels, cream cloth sleeves and dark boots. One hand steadies a wood haft of a maul with one large dull rectangular metal head grounded beside her boot. Her other hand relaxed. At the left near her boots, natural broken rocks and sparse golden ferns show tiny weathered grooves under oblique light. Bristle-painted variations in each stone, many minute uneven roofs and arched windows. Cool thin haze and a softly reflective river at right.  ",
+      "model": "z-image-turbo",
+      "seed": 920148954,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "full scene",
+      "label": "20-goliath-man",
+      "id": "20-goliath-man-r45",
+      "prompt": "A heavily dressed adult man with the powerful broad shoulders and oversized arms of a seven-foot goliath. Fully covered at chest by dark riveted brown leather cuirass and three clearly layered leather plates on each shoulder, dark fur mantle behind shoulders, thick brown forearm leather. He has an ordinary stern human-shaped face and small rounded ears, no hair on his head. Natural slate-gray skin like a black and white human portrait, with two definite parallel charcoal-gray bands sweeping diagonally down the visible temple from the scalp onto his upper cheek. Gray base tone is still clearly visible between bands. His fingers, cheeks and ears are naturally the same even gray as his forehead. Close three-quarter view strictly framed from mid-thigh to bald head, fills left half from top to bottom beside an ancient stone pillar. One very small wood-handled hatchet hanging loosely in his nearer hand, single broad metal cutting edge. Other hand loose. Beyond, from a height, a broad old Barovian village filling the misty valley to the right with many tiny varied pitched timber roofs and a church spire, arch bridge crosses a stream. A tall jagged gothic castle far above the wooded crag. Naturalistic oils, muted brown and gray-blue sunrise with tiny warm horizon.  ",
+      "model": "z-image-turbo",
+      "seed": 36500,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "full scene",
+      "label": "12-half-elf-woman",
+      "id": "12-half-elf-woman-r50",
+      "prompt": "A richly detailed naturalistic medieval oil painting, late amber sunset. Full-length adult female half-elf at left has dark wavy hair which completely covers her ears. Wears a single scuffed breastplate over loose brown puffed fabric sleeves, charcoal-brown fabric panels and indigo wool cloak behind. She rests her right hand on a single long wood handle, its other tip passes visibly through the eye of a large broad double crescent greataxe head resting on the rocks. This is one complete implement. Nothing else is in either hand. The free left hand touches her brown sash. Rocky foreground cut with vegetation at left. The entire tiered city of Baldur's Gate on the right side with hundreds of tiny densely packed stone buildings above a broad bent river harbor. Old piers and moored ships below the fortified Upper City tiers, a low orange sun reflected in streaks on water, deep amber uneven clouds. Warm and cool planes visible in fine accumulated grain.   ",
+      "model": "z-image-turbo",
+      "seed": 2817048020,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "full scene",
+      "label": "06-tiefling-woman",
+      "id": "06-tiefling-woman-r52",
+      "prompt": "Naturalistic close oil portrait of a dark-brown tiefling woman standing at left, chin turned toward the viewer, tiny swept-back dark goat horns above curly dark hair and deep russet-brown skin, a thin tail. Sleeved olive diamond-quilted gambeson entirely made of a sewn warm gray-green cloth, with seam running down front; matching long sleeves, brown trousers. Her lowered right hand holds the two little leather straps of a sling at her thigh. A single small round stone sits visibly in its shallow open leather cradle which hangs below her hand. Her left palm clearly rests at her belt with the elbow folded. She looks calmly at horizon. Behind stone balcony and tall left pier, the inhabited curved skyline of Sigil rises into the sky. Above the very distant lower city on the far right, several connected inhabited upward-curving filigreed terraces of Sigil, raised very high on thin stone piers that vanish into deep fog. Tiny irregular brick houses clustered densely all along each bend, softened against many layers of pale fog. Hundreds of tiny lower roofs and ancient stone bridges far below in a deep void. Soft light upper right, carefully textured cloth seams and city stonework.    ",
+      "model": "z-image-turbo",
+      "seed": 2354189118,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "full scene",
+      "label": "07-goliath-woman",
+      "id": "07-goliath-woman-r52",
+      "prompt": "Far upper-right background in pearl blue morning fog, a vast forest of tiny stone and slate rooftop tiers and huge squared towers, Castle Never atop the last and highest ward, lower walls and several bridges connected to a very broad sea harbor filled with distant little ship masts. The whole layered skyline of Neverwinter from far away. In the left foreground a massive female goliath fills the frame from low in her thighs to the crown of her head. A tall blue banner and stone pier behind her at the extreme left. Broad muscular shoulders and especially thick forearms; long pale blond braids. Her entire face, exposed upper arm and fingertips are the monochrome blue-gray of living slate skin. On the same gray surface are two flowing darker marks across her temple and cheek and separated dark bands across her visibly muscular arm, with slate-gray base visible between. Strong natural female face, rounded ears, broad cheeks and eyes. Wears bronze-gray scales and a thick blue wool cape, leather bracers and one long straight steel sword held close at rest angled down. Low-angle thigh-up seen from the left, body half turned toward the viewer, alert gaze right. Her shoulders fill the left half. Fine naturalistic oil art, detailed old stone, bronze, wool, and misty morning depths.   ",
+      "model": "z-image-turbo",
+      "seed": 3525070354,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "full scene",
+      "label": "08-dwarf-woman",
+      "id": "08-dwarf-woman-r59",
+      "prompt": "Naturalistic hand-brushed fantasy oil. At close left a compact powerful mature dwarf woman shown head to thigh by a stone pillar and faded indigo banner. The visibly adult woman has a full broad cheek plane, defined feminine eyes, blush-toned warm skin, a broad nose and a firm square jaw. Two thick deep auburn braids drape over her small rounded ears. Her head tilts very slightly up to the right. Broad shoulders and a thick neck. She wears dark wool, jointed warm steel half plate with linked gaps, leather belt and worn oxblood waistcloth. A single short warhammer with one square steel striking face and a blunt short rear end in her glove, held at hip level; other hand naturally loose. The right background opens into a very deep gorge, very far above it fog threads around the imposing multi-tier stone fortress of Bazzoxan spread across a sharp cragged peak. Numerous slender gray fortified towers, arched bridges at several levels woven across the sheer blue-gray ridge. Tiny white waterfall far below, pale fog drifting in banks through the gorge. Thin golden morning light. Weathered nuanced fine bristle work on wool, mountain and stone, sharper facial features and hands. Naturalistic tabletop fantasy hand-brushed oil painting. Bond colors with visible directional bristle marks, overlapping scumbles and broken strokes of pigment across cloth, hair, sky, weathered stone and water. On skin and metal keep highlights small, irregular and matte enough that the material remains visibly painted. Preserve crisp drawn edges around eyes, mouths, hands and equipment and use broader strokes elsewhere. Separate planes with warm and cool glaze, distinct middle-distance structures and progressively softer far haze. Keep the reference scene’s lighting and density. ",
+      "model": "z-image-turbo",
+      "seed": 3450479429,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "full scene",
+      "label": "01-dwarf-man",
+      "id": "01-dwarf-man-r60",
+      "prompt": "Full-length stocky adult dwarf man at left with a wide rugged face, defined brow, broad nose, and square jaw under his beard. He has a thick neck, a broad barrel chest, and short thick lower legs and dark shoulder-length hair loose over and completely covering the ears. Moderate brown braided beard that leaves his jaw and broad face readable and quilted navy winter coat with leather gloves. The raised fist holds a tall halberd at the left edge: one asymmetric metal head having an axe edge on one side, a much narrower crook on the other, and a short spear point on top. The head has a central ferrule around the single shaft. Its foot touches rock. Boots fully visible. Above far across a deep right valley with low moving fog, tiered ivory city spires cluster at the base of one large central faceted crystal, stone bridges and floating rocky terraces. Sun peering through high natural clouds, soft warm rays and subtle grays, finely rendered moss and wool in a hand-brushed oil painting. Naturalistic tabletop fantasy hand-brushed oil painting. Bond colors with visible directional bristle marks, overlapping scumbles and broken strokes of pigment across cloth, hair, sky, weathered stone and water. On skin and metal keep highlights small, irregular and matte enough that the material remains visibly painted. Preserve crisp drawn edges around eyes, mouths, hands and equipment and use broader strokes elsewhere. Separate planes with warm and cool glaze, distinct middle-distance structures and progressively softer far haze. Keep the reference scene’s lighting and density. Compact, heavily built adult about four to four and a half feet tall. Very broad shoulders, a deep barrel chest and a strong torso above short sturdy legs. Thick neck, broad hands, short substantial forearms and compact shins. A broad adult face with a defined brow, wide cheekbones, a broad nose and square jaw. Fully rounded human-shaped ears with a smooth curved upper rim close to the head. Hair can fall naturally over the ear. Keep the characteristic face and body clear even when a beard is present. Adapt the hair and beard to the person. ",
+      "model": "z-image-turbo",
+      "seed": 2770428153,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "anatomy",
+      "label": "orc tusks",
+      "id": "05-orc-man-r84",
+      "prompt": "A calm dark olive orc man standing fully visible in the left foreground on a limestone seawall, face turned a little right. He has a massive wide-set angular brow, deep-set small eyes, strong broad flattened nose, wide squared projecting lower jaw and short pointed ears. Heavy orc facial structure with lean athletic build, distinct muscles on an agile wiry frame, taut tapered waist and long rangy limbs. His waist is much narrower than his shoulders; living dark gray olive skin from forehead to fingertips. A relaxed mouth and a healthy pronounced underbite. The two curved ivory lower tusks rise from the corners where his lips meet. Each exposed ivory tip reaches roughly midway from mouth line to nostril, the lower lip’s red-brown rim running in a shallow scallop in front of each root. Lips come together loosely at center. Natural-sized eyes, adult neck, long tied-back dark hair. A dark brown cloak sits over a fitted long-sleeved chain-mail hauberk with many tiny dark steel rings covering chest and shoulders. Wool trousers, brown leather sleeves and closed boots. A single crescent blade loosely down in one hand. Another hand empty. Tall banner and distant high Candlekeep on the right with pale stone towers on the rocky coast and one arched causeway. Cloud daylight on the sea. Hand-brushed oil painting. Naturalistic tabletop fantasy hand-brushed oil painting. Bond colors with visible directional bristle marks, overlapping scumbles and broken strokes of pigment across cloth, hair, sky, weathered stone and water. On skin and metal keep highlights small, irregular and matte enough that the material remains visibly painted. Preserve crisp drawn edges around eyes, mouths, hands and equipment and use broader strokes elsewhere. Separate planes with warm and cool glaze, distinct middle-distance structures and progressively softer far haze. Keep the reference scene’s lighting and density. ",
+      "model": "z-image-turbo",
+      "seed": 3159233027,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "anatomy",
+      "label": "half-orc portrait",
+      "id": "28-half-orc-bite-study-r99",
+      "prompt": "Naturalistic hand-brushed head-and-shoulders oil portrait of a lean adult half-orc man in three-quarter view. Dark gray olive skin, defined brows and cheekbones, broad straight nose and strong jaw, dark cropped hair, a subtly pointed ear. A closed mouth at rest with two small upturned ivory lower tusks. The near tusk rises at the exact junction of upper and lower lips at the mouth corner, its short tip visible above the lower lip. There is no strip of skin between that corner and the tusk. A small fold of lower lip crosses over its root. Upper lip rests against the inside edge of the ivory. The far tooth rises in a similar fold. He wears a rust wool cloak and dark armor. Soft blue evening light and visible paint strokes.",
+      "model": "z-image-turbo",
+      "seed": 3255953560,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "anatomy",
+      "label": "dragonborn man anatomy",
+      "id": "02-dragonborn-man-r65",
+      "prompt": "A full-length adult male silver-white dragonborn stands on both bare reptilian feet, visible from the tips of his pale swept-back horns down to the tips of his claws. His muzzle is broad and substantial, with a reptilian brow and continuous pearl scales. The back of his scalp and neck show a close hard crest of silver overlapping scales and small bony plates. He has scale-covered draconic forepaws with naturally tapering digits and compact hooked talons. His unshod feet have broad scaled insteps and separated sturdy reptilian toes with short dark curved claws. Both feet are wholly visible, touch the paving naturally, and sit below short close-set ankle spurs. Burgundy wool cloak ending at knee height around a fitted weathered steel breastplate and dark linen trousers that end above both ankles. One slim sheathed rapier at his belt. Three-quarter side view, head and both feet fit with breathing room. Stone terrace at left overlooking many separate violet-lit stalagmite towers and arched spans of Menzoberranzan. Pale cave light descends onto him. Hand-brushed medieval oil painting with visibly varied marks in wood, stone, clouds, cloth, and silver scales. Naturalistic tabletop fantasy hand-brushed oil painting. Bond colors with visible directional bristle marks, overlapping scumbles and broken strokes of pigment across cloth, hair, sky, weathered stone and water. On skin and metal keep highlights small, irregular and matte enough that the material remains visibly painted. Preserve crisp drawn edges around eyes, mouths, hands and equipment and use broader strokes elsewhere. Separate planes with warm and cool glaze, distinct middle-distance structures and progressively softer far haze. Keep the reference scene’s lighting and density. ",
+      "model": "z-image-turbo",
+      "seed": 3095083616,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "anatomy",
+      "label": "dragonborn woman anatomy",
+      "id": "25-dragonborn-woman-r69",
+      "prompt": "A full-length adult silver-white dragonborn woman stands on both bare reptilian feet, visible from the tips of her pale swept-back horns down to the tips of her claws. Her muzzle is broad and substantial, with a reptilian brow and continuous pearl scales. The back of her scalp and neck show a close hard crest of silver overlapping scales and small bony plates. She has scale-covered draconic forepaws with naturally tapering digits and compact hooked talons. Her unshod feet have broad scaled insteps and separated sturdy reptilian toes with short dark curved claws. Both feet are wholly visible, touch the paving naturally, and the fingers and both forefeet show clearly curved horns at each tapered digit. A burgundy wool cloak ending at the knee behind a weathered fitted breastplate over a dark linen tunic. Her more visibly feminine silhouette has a sculpted close-fitting breastplate over a full linen blouse, a defined waist and hips, narrower shoulders and long proportionate legs. Her face from forehead to chin and throat is entirely reptilian and silver-scaled. A compact deep dragon muzzle with a scaled lower jaw and compact cheek ridges. She wears a linen tunic under the breastplate and dark linen trousers that end above both ankles. One slim sheathed rapier at her belt. Three-quarter side view, head and both feet fit with breathing room. Stone terrace at left overlooking many separate violet-lit stalagmite towers and arched spans of Menzoberranzan. Pale cave light descends onto her. Hand-brushed medieval oil painting with visibly varied marks in wood, stone, clouds, cloth, and silver scales. Naturalistic tabletop fantasy hand-brushed oil painting. Bond colors with visible directional bristle marks, overlapping scumbles and broken strokes of pigment across cloth, hair, sky, weathered stone and water. On skin and metal keep highlights small, irregular and matte enough that the material remains visibly painted. Preserve crisp drawn edges around eyes, mouths, hands and equipment and use broader strokes elsewhere. Separate planes with warm and cool glaze, distinct middle-distance structures and progressively softer far haze. Keep the reference scene’s lighting and density. ",
+      "model": "z-image-turbo",
+      "seed": 3095083616,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "anatomy",
+      "label": "gnome man anatomy",
+      "id": "04-gnome-man-r62",
+      "prompt": "Naturalistic medieval oil painting. A small adult male gnome, three feet tall. Seen from his short boot soles to his crown in the front left, with a mature broad face, slightly larger head against distinctly slender compact shoulder width, short sturdy forearms and a lean flat chest, narrow waist and compact hips on a short lightly built torso. Knees close to the paving and a short broad adult neck; a slim wiry figure with a conspicuously narrow waist under a fitted coat in an understated fitted brown riveted coat with square leather panels and dark wine wool cloak. Compact shoulders, narrow torso, short forearms. Uncovered curly brown hair and neatly trimmed short beard on a characterful mature adult face, clearly visible small ears with short tapered tips, human-sized eyes. His eyes look calmly across right. One close glove grasps a short mace with a small iron ball and low blunt spikes diagonally down across his chest. The other glove is lowered. A shoulder-height human-scale stone balustrade directly behind him on the same terrace, its rail level with his crown. To the right through the stone terrace opening, a dense deep blue nocturnal canyon of Sharn. Countless towers separated into many depths, skybridges stacked at differing heights, and tiny enclosed skyships high in the overcast. Amber small lamps, navy cloud, less saturated old stone and wool. Individual directional strokes in clouds, masonry and cloth. Naturalistic tabletop fantasy hand-brushed oil painting. Bond colors with visible directional bristle marks, overlapping scumbles and broken strokes of pigment across cloth, hair, sky, weathered stone and water. On skin and metal keep highlights small, irregular and matte enough that the material remains visibly painted. Preserve crisp drawn edges around eyes, mouths, hands and equipment and use broader strokes elsewhere. Separate planes with warm and cool glaze, distinct middle-distance structures and progressively softer far haze. Keep the reference scene’s lighting and density. ",
+      "model": "z-image-turbo",
+      "seed": 136275035,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "anatomy",
+      "label": "gnome woman anatomy",
+      "id": "11-gnome-woman-r62",
+      "prompt": "Naturalistic medieval oil painting. A small adult gnome woman, three feet tall. Wide view with the whole tiny adult low at left on the foreground paving, with a mature broad face, slightly larger head against distinctly compact shoulders, short sturdy forearms and a lean flat chest, narrow waist and compact hips on a short lightly built torso. Knees close to the paving and a short broad adult neck; a flat torso under a closely fitted coat in an fitted navy quilted coat with brown fur trim and a brown wool scarf. Compact shoulders, narrow torso, short forearms. Uncovered curly chestnut hair on a characterful mature adult face, clearly visible small ears with short tapered tips, human-sized eyes. Her eyes look calmly across right. Her gloved fist holds one full bronze trident at rest, its head three slim upward prongs. She is full figure at left on a paved Waterdeep wharf, markedly petite, standing directly beside a large human-scale wine barrel the same height as her body from paving to crown, wet stones and ship ropes around her boots. Knees low to the paving. Distant tall stone towers rise above numerous densely clustered dockside houses climbing the slope. Ships across the calm gray water, bluish fog. Cool morning light and view of a distant high viaduct. Visible oil painting marks across the quay and sky. Naturalistic tabletop fantasy hand-brushed oil painting. Bond colors with visible directional bristle marks, overlapping scumbles and broken strokes of pigment across cloth, hair, sky, weathered stone and water. On skin and metal keep highlights small, irregular and matte enough that the material remains visibly painted. Preserve crisp drawn edges around eyes, mouths, hands and equipment and use broader strokes elsewhere. Separate planes with warm and cool glaze, distinct middle-distance structures and progressively softer far haze. Keep the reference scene’s lighting and density. ",
+      "model": "z-image-turbo",
+      "seed": 84247,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "anatomy",
+      "label": "aasimar man anatomy",
+      "id": "16-aasimar-man-r65",
+      "prompt": "Old-master naturalistic nocturne. A full-size celestial man has both his gloved hands clasped over the pommel of one straight greatsword, blade pointing exactly down in front of his left boot with tip on the rock. Both eyes visible together, with the same soft, clearly visible pale ivory-white radiance. The interior of each eye opening is filled by one continuous matte pale ivory color, like softly glowing frosted glass behind a natural eyelid. A single luminous warm ivory field in each eye, without a central mark. The eye glow does not spill onto the face. His face is human in shape. Long, loose silver hair falls across his ears down to his shoulders and covers both ears entirely. A delicate faint even white-gold outline lights the outside edges of his long silver hair, as if moonlight catches the fine airy strands. Padded muted gray ivory quilted cloth tunic, brown cross strap and black wool cape, trousers and boots. At left of shallow uneven rock foreground with old tree on the edge, man looks slightly right, silently. Across the very deep wooded valley, a broad view of Krezk across the right two thirds: many parallel tiers of small slate roofs and tiny pinprick windows pack a far hillside above the river, dark crenellated wall below, the distant Abbey of Saint Markovia with a square tower on the ridge beyond them. Mist separates the town’s far rows. Little river glint far below and wooded hills partly hidden by cloudlike mist. Deep indigo moonlit night, small thin white moon upper right between dark charcoal clouds. Place the man left of center and keep the moon and distant abbey on the right. The intervening valley is a wide span of dark mist with tiny gold windows and a winding silver glint far below.  Naturalistic tabletop fantasy hand-brushed oil painting. Bond colors with visible directional bristle marks, overlapping scumbles and broken strokes of pigment across cloth, hair, sky, weathered stone and water. On skin and metal keep highlights small, irregular and matte enough that the material remains visibly painted. Preserve crisp drawn edges around eyes, mouths, hands and equipment and use broader strokes elsewhere. Separate planes with warm and cool glaze, distinct middle-distance structures and progressively softer far haze. Keep the reference scene’s lighting and density. ",
+      "model": "z-image-turbo",
+      "seed": 55947,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "anatomy",
+      "label": "aasimar woman anatomy",
+      "id": "26-aasimar-woman-r69",
+      "prompt": "Old-master naturalistic nocturne. A full-size adult celestial aasimar woman stands with both her gloved hands clasped over the pommel of one straight greatsword, blade pointing exactly down in front of her left boot with tip on the rock. Both eyes visible together, with the same soft, clearly visible pale pale ivory-white radiance. The interior of each eye opening is filled by one continuous very pale milk-white ivory, like softly glowing frosted glass behind a natural eyelid. A single luminous warm ivory field in each eye, without a central mark. The eye glow does not spill onto the face. Her face is human in shape. A dark charcoal wool hood sits around the sides and back of her head and falls gently close to both cheeks. Soft silver locks show beneath its brim and frame her human face. The hood covers the sides of her head completely. A delicate faint cool-white outline lights the outside edges of her long silver hair, as if moonlight catches the fine airy strands. Padded muted gray ivory quilted cloth tunic, brown cross strap and hooded black wool cape, trousers and boots. At left of shallow uneven rock foreground with old tree on the edge, woman looks slightly right, silently. Across the very deep wooded valley, a broad view of Krezk across the right two thirds: many parallel tiers of small slate roofs and tiny pinprick windows pack a far hillside above the river, dark crenellated wall below, the distant Abbey of Saint Markovia with a square tower on the ridge beyond them. Mist separates the town’s far rows. Little river glint far below and wooded hills partly hidden by cloudlike mist. Deep indigo moonlit night, small thin white moon upper right between dark charcoal clouds. Place the man left of center and keep the moon and distant abbey on the right. The intervening valley is a wide span of dark mist with tiny gold windows and a winding silver glint far below.  Naturalistic tabletop fantasy hand-brushed oil painting. Bond colors with visible directional bristle marks, overlapping scumbles and broken strokes of pigment across cloth, hair, sky, weathered stone and water. On skin and metal keep highlights small, irregular and matte enough that the material remains visibly painted. Preserve crisp drawn edges around eyes, mouths, hands and equipment and use broader strokes elsewhere. Separate planes with warm and cool glaze, distinct middle-distance structures and progressively softer far haze. Keep the reference scene’s lighting and density. ",
+      "model": "z-image-turbo",
+      "seed": 55947,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "anatomy",
+      "label": "halfling man anatomy",
+      "id": "15-halfling-man-r62",
+      "prompt": "Hand-brushed medieval fantasy oil painting. On a rocky garden overlook in the left foreground a very short adult halfling man. His natural adult head is proportionately larger compared to his body, with a compressed mature torso, especially short legs and knees close to the ground. His head barely reaches the top of an ordinary stone garden wall beside him despite fully upright posture. Small rounded ears with a very slight upper-rim taper and mature face with dark tight curls. Navy blue mantle, close gray ring-mail tunic, tan trousers and and short bare lower ankles. Very large broad bare feet, outsized for his small body, with a conspicuously long forefoot: each bare foot from heel to toes measures about the length of the short shin. Three-quarter view from near ground to make the forward extension of both toes visible. Steady rounded heels. Short wisps of dark hair along the top of each foot. Both full bare feet in view with heels and toes flat on the rocky path. One palm holds a grounded plain wooden glaive shaft. At its top, one curved steel cutting blade set into a narrow metal socket continuing directly into the wood. Free hand down. Full figure with blade and boots visible. Far beyond the warm worn paving and evergreen shrubs, Silverymoon rises in dense ivory hillside tiers above a broad river with the translucent pale Moonbridge and many small spires and riverbank dwellings. Strong pale sunbeams part brooding clouds on the far side and touch river, roofs and mist. Carefully varied brushwork for clouds, moss, stone arches and wool. Mature halfling with compact adult torso, short legs and forearms, about half ordinary adult human height. Plainly oversized feet for that small body, typically bare with a clearly long and wide forefoot, broad natural toes and stable heels. Fine short hair grows on the upper foot only. Show the full bare feet grounded when framing permits. If the user requests shoes, the shoes follow the same foot proportions. Small ears, largely round with a subtle upper-rim taper. Naturalistic tabletop fantasy hand-brushed oil painting. Bond colors with visible directional bristle marks, overlapping scumbles and broken strokes of pigment across cloth, hair, sky, weathered stone and water. On skin and metal keep highlights small, irregular and matte enough that the material remains visibly painted. Preserve crisp drawn edges around eyes, mouths, hands and equipment and use broader strokes elsewhere. Separate planes with warm and cool glaze, distinct middle-distance structures and progressively softer far haze. Keep the reference scene’s lighting and density. ",
+      "model": "z-image-turbo",
+      "seed": 1356548539,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "weapon",
+      "label": "trident",
+      "id": "trident-r02",
+      "prompt": "Full-length head-to-boots portrait of an adult man with dark hair and a short beard, wearing a russet wool coat. Both hands rest apart on a vertical wooden trident beside him. Grounded shaft butt, steel head a little above his hair. A single socket holds three steel tines in the same plane, each ending in a separate point, with matching outer tines and a slightly longer center tine. The full figure fills most of the frame. A hand-brushed oil painting, with visible strokes in the wool and cloudy sky. One person at rest in a quiet, rough gray stone courtyard with a low stone wall, overcast side light and a muted cool gray-blue sky. Natural adult proportions, aged wool and worn natural wood and steel where present. Square composition with clear silhouettes, both hands visible, and no text or labels.",
+      "model": "z-image-turbo",
+      "seed": 4213939121,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "weapon",
+      "label": "quarterstaff",
+      "id": "quarterstaff-r02",
+      "prompt": "A full figure oil painting of a standing bearded man in russet wool, head and boots visible. He loosely clasps a straight ash quarterstaff with both of his hands one above the other, the staff held upright and close beside him. It is a solid thumb-thick piece of aged wood, rounded at both ends and reaching just above his head, with the lower end touching the flagstones. The unadorned wood with subtle grain is continuous for its entire length. Hand-brushed oil paint with visible strokes, rough gray courtyard flagstones and low wall, cool cloudy daylight, worn wood and steel, square composition, no writing.",
+      "model": "z-image-turbo",
+      "seed": 3965905701,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "weapon",
+      "label": "dagger",
+      "id": "dagger-r03",
+      "prompt": "A full standing figure of a dark-haired adult woman, head and boots visible and generous sky overhead, in a belted slate-blue travel coat. She has a calm face and is seen from in front, turned a little to her right. In her lowered right hand is a very small steel dagger, little enough to fit in the hand, held loosely beside her coat. Its short triangular blade and small guard are both visible, point down. Her left arm hangs free. Gray stone courtyard, low wall and overcast blue-gray sky. Soft light and visible hand-brushed oil texture on sky, wool, wood and steel. Square painting with no lettering.",
+      "model": "z-image-turbo",
+      "seed": 1679162687,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "weapon",
+      "label": "rapier",
+      "id": "rapier-r06",
+      "prompt": "Square hand-brushed painting of a full-length adult woman visibly facing three-quarters toward us, standing in a fitted slate-blue travel coat and boots. Face in the upper third with open sky above. Her right hand carries an elegant rapier naturally at her waist. The needle-thin straight blade runs sideways across the open stones, and several delicate swept silver quillons curve into a little openwork hilt at her knuckles. Quiet gray stone courtyard, low gray wall, cloudy blue-gray sky. Visible hand-brushed oil texture and natural worn materials. No lettering.",
+      "model": "z-image-turbo",
+      "seed": 3849551261,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "weapon",
+      "label": "longbow",
+      "id": "longbow-r05",
+      "prompt": "A full-length oil painting of an adult man with a short dark beard in a rust wool coat. Seen nearly front-on, he stands at ease by a stone wall. In one hand he loosely carries a simple curved wooden longbow beside him, with a single continuous stave and a thin taut string. The opening between them is completely empty. The bow is at rest and both tips are entirely visible. Free hand, face and boots in view. Quiet gray stone courtyard, low gray wall, cloudy blue-gray sky. Visible hand-brushed oil texture and natural worn materials. No lettering.",
+      "model": "z-image-turbo",
+      "seed": 2911294980,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "weapon",
+      "label": "halberd",
+      "id": "halberd-r07",
+      "prompt": "Full-length oil painting of a woman at ease with a medieval halberd, a tall upright pole with a small narrow point at the top. A broad axe-bit spreads to the left from the point's base, with one narrow downcurved thorn on the right. The small rear thorn is a hook shape with open space below it. Whole head in profile, all parts attached, face and boots in view. She stands in a belted slate-blue wool coat. A quiet rough stone courtyard with a low gray wall, cloudy blue-gray daylight, visible hand-brushed oil on wood, steel, skin and wool. No lettering or graphic overlays.",
+      "model": "z-image-turbo",
+      "seed": 1114162043,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "weapon",
+      "label": "greataxe",
+      "id": "greataxe-r08",
+      "prompt": "A bearded adult man in a russet wool coat stands next to an oversized medieval greataxe. Full figure, three-quarter view, from head to boots. The greataxe stands on a long grounded wooden haft. He clasps that haft with two hands spaced apart in front of his torso. Its massive single crescent steel blade is taller than his whole head, large enough to cover his upper torso, and clearly visible beside him in the sky. Only a small flat poll lies behind it. The bit has a clear bright cutting edge and a dark attached socket. Hand-brushed oil painting with visible bristle marks in the cool cloudy sky and wool. Soft overcast side light, rough gray stone courtyard, low wall, aged wood, natural skin and worn steel. Square painting. No lettering. The huge semicircular blade is on just one side, opposite a short blunt round cap.",
+      "model": "z-image-turbo",
+      "seed": 2119505262,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "weapon",
+      "label": "morningstar",
+      "id": "morningstar-object-r01",
+      "prompt": "One compact medieval morningstar laid sideways: a short hand-held wooden baton, terminating in a single round iron ball with short radial spikes. Its rounded plain butt and the ball are entirely in view, with the firm collar visibly joining ball to wood. Original hand-brushed fantasy inventory painting, subdued blue-gray linen ground, diffused light, square composition, no text.",
+      "model": "z-image-turbo",
+      "seed": 3139598464,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "weapon",
+      "label": "shortsword",
+      "id": "shortsword-object-r01",
+      "prompt": "One small straight medieval shortsword resting beside an ordinary leather glove for scale. Compact narrow double-edged blade, simple crossguard, one-hand leather grip and plain steel pommel, all continuously joined and fully visible. Original hand-brushed fantasy inventory painting, subdued blue-gray linen ground, diffused light, square composition, no text.",
+      "model": "z-image-turbo",
+      "seed": 3745014823,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "weapon",
+      "label": "flail",
+      "id": "flail-r09",
+      "prompt": "An adult woman standing with a quiet direct gaze and a belted slate-blue wool coat, seen from her complete head to her thighs. One compact flail hangs in empty space beside her. She holds the lower grip of a stout forearm-length baton. Its single bare metal-capped far end ends at a ring, which is the first link of a short black iron chain hanging freely downward. The linked chain carries one fist-sized spiked iron ball at the bottom. Her other hand hangs loosely at her side. Hand-brushed oil painting with visible bristle marks in the cool cloudy sky and wool. Soft overcast side light, rough gray stone courtyard, low wall, aged wood, natural skin and worn steel. Square painting. No lettering. The handle is a short club with her grip around its far lower end. The visible steel terminal ring joins the chain, and both the chain and spiked ball hang beyond that end.",
+      "model": "z-image-turbo",
+      "seed": 3006583218,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    },
+    {
+      "scope": "weapon",
+      "label": "battleaxe",
+      "id": "battleaxe-object-r02",
+      "prompt": "Brushed oil painting of one imposing double-bladed fantasy battleaxe, shown fully in profile against dark slate cloth. Two broad opposing crescent steel blades form one symmetrical forged head around the same wooden haft. Each bit has pronounced sweeping points and a bright worn edge. Blackened textured steel, understated engraved lines, dark wooden haft and black leather grip. Bold silhouette, grounded medieval fantasy, no text.",
+      "model": "z-image-turbo",
+      "seed": 1485910106,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 9
+    }
+  ],
+  "guided_renders": [
+    {
+      "scope": "overhead geometry",
+      "label": "ordinary crossbow",
+      "id": "crossbow-overhead-guide-r07",
+      "prompt": "Detailed hand-brushed fantasy equipment oil painting of the exact single medieval artifact in the source. Preserve the complete overhead silhouette. Render intricate warm reddish walnut grain, mottled blue-black hammered steel, softly rubbed edges, pale woven cord crossing uninterrupted above the wood, and shallow ambient shadows. Warm linen background with the shape fully visible. Preserve every contact point and the same outline of all shapes.",
+      "model": "z-image-turbo",
+      "seed": 431269909,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 24,
+      "strength": 0.5,
+      "guide": "training-corpus/weapon-tuning/overhead-crossbow-guide.png",
+      "guide_sha256": "7c7b0b320bb8cdc12f4e5441a30d95da6efacb6746f38cde6eb60ec0931b1cb7"
+    },
+    {
+      "scope": "overhead geometry",
+      "label": "hand crossbow",
+      "id": "hand-crossbow-overhead-guide-r01",
+      "prompt": "Hand-brushed fantasy inventory illustration using precisely the source silhouette. The short walnut body is compact, with an overhead upper face and softly worn wood grain. The one curved steel bow and the fine light cord cross the body precisely as shown in the source. Dark steel satin finish, warm wood, fine cord texture, pale linen. Preserve the exact silhouette and each join.",
+      "model": "z-image-turbo",
+      "seed": 431269909,
+      "size": [
+        1024,
+        1024
+      ],
+      "steps": 24,
+      "strength": 0.56,
+      "guide": "training-corpus/weapon-tuning/overhead-hand-crossbow-guide.png",
+      "guide_sha256": "74b17baa654ab61353ac58ebf12114135b0f596e5f945b7ea6c5d211acb2889b"
+    }
+  ]
+}
