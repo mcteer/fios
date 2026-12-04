@@ -4,8 +4,11 @@ from http.client import HTTPConnection, HTTPException
 import json
 from pathlib import Path
 
+from .coding_images import MAX_IMAGE_BYTES
+
 REQUEST_LIMIT = 112 * 1024
 INFERENCE_REQUEST_LIMIT = 384 * 1024
+CODING_IMAGE_UPLOAD_LIMIT = 4096 + 4 * ((MAX_IMAGE_BYTES + 2) // 3)
 RESPONSE_LIMIT = 5 * 1024 * 1024
 REFERENCE_LIMIT = 12 * 1024 * 1024
 ART_MEDIA_ACTIONS = frozenset({"project-art-image", "project-chat-art-image", "project-art-player-image",
@@ -31,7 +34,8 @@ class ChatBridge:
 
     def call(self, action, data):
         body = json.dumps({"action": action, "data": data}, ensure_ascii=True).encode("ascii")
-        limit = INFERENCE_REQUEST_LIMIT if action == "inference-api-submit" else REQUEST_LIMIT
+        limit = {"inference-api-submit": INFERENCE_REQUEST_LIMIT,
+                 "inference-api-image": CODING_IMAGE_UPLOAD_LIMIT}.get(action, REQUEST_LIMIT)
         if len(body) > limit:
             raise BridgeError("too_large", 413)
         png = action in ART_MEDIA_ACTIONS

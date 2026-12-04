@@ -41,10 +41,12 @@ class HandoutRenderer:
             raise Rejected("renderer_unavailable", 503) from None
         return process
 
-    def normalize_reference(self, raw):
+    def normalize_reference(self, raw, *, coding_format=None):
         if not isinstance(raw, bytes) or not 1 <= len(raw) <= 12 * 1024 * 1024:
             raise Rejected("invalid_media")
-        process = self._run(raw, "--normalize-reference")
+        arguments = ("--normalize-reference",) if coding_format is None else (
+            "--normalize-coding-image", coding_format)
+        process = self._run(raw, *arguments)
         png = process.stdout
         if process.returncode or len(png) < 24:
             raise Rejected("invalid_media")

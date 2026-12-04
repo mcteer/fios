@@ -49,6 +49,10 @@ class Reporter:
                 from .art_transfer import ART_FRAME_LIMIT
 
                 limit = ART_FRAME_LIMIT
+            elif path == "/v1/inference/coding-image":
+                from .coding_image_transfer import IMAGE_PAGE_BYTES
+
+                limit = IMAGE_PAGE_BYTES + 512
             return read_reply(connection.sock, deadline, limit)
         finally:
             connection.close()

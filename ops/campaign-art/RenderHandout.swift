@@ -88,15 +88,20 @@ func render(_ handout: Handout) throws -> Data {
     return try canonicalPNG(raster)
 }
 
-func normalizeReference(_ data: Data) throws -> Data {
+func normalizeReference(_ data: Data, codingFormat: String? = nil) throws -> Data {
+    let codingTypes = ["PNG": UTType.png.identifier, "JPEG": UTType.jpeg.identifier, "WEBP": "org.webmproject.webp"]
+    let allowedTypes = codingFormat.map { [codingTypes[$0]].compactMap { $0 } }
+        ?? [UTType.png.identifier, UTType.jpeg.identifier, UTType.heic.identifier]
+    let limit = codingFormat == nil ? 8192 : 2048
+    let pixels = codingFormat == nil ? 24_000_000 : 2048 * 2048
     guard let source = CGImageSourceCreateWithData(data as CFData, nil),
           let type = CGImageSourceGetType(source) as String?,
-          [UTType.png.identifier, UTType.jpeg.identifier, UTType.heic.identifier].contains(type),
+          allowedTypes.contains(type),
           CGImageSourceGetCount(source) == 1,
           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let width = properties[kCGImagePropertyPixelWidth] as? Int,
           let height = properties[kCGImagePropertyPixelHeight] as? Int,
-          (1...8192).contains(width), (1...8192).contains(height), width * height <= 24_000_000 else {
+          (1...limit).contains(width), (1...limit).contains(height), width * height <= pixels else {
         throw RenderError.invalidArt
     }
     // Apply camera orientation and reduce the decode footprint before rasterizing.
@@ -173,9 +178,12 @@ func canonicalPNG(_ raster: CGImage) throws -> Data {
 
 do {
     let args = Array(CommandLine.arguments.dropFirst())
-    guard args.isEmpty || args == ["--normalize-reference"] || args == ["--person-mask"] else { throw RenderError.invalidInput }
+    let coding = args.count == 2 && args[0] == "--normalize-coding-image"
+    guard args.isEmpty || args == ["--normalize-reference"] || args == ["--person-mask"] || coding else {
+        throw RenderError.invalidInput
+    }
     let normalize = !args.isEmpty
-    let maxInput = (normalize ? 12 : 6) * 1024 * 1024
+    let maxInput = (coding ? 4 : normalize ? 12 : 6) * 1024 * 1024
     // Pipe reads can return fewer bytes than requested even before EOF.
     var request = Data()
     while let chunk = try FileHandle.standardInput.read(upToCount: 65536), !chunk.isEmpty {
@@ -184,7 +192,7 @@ do {
     }
     let output: Data
     if args == ["--person-mask"] { output = try personMask(request) }
-    else if normalize { output = try normalizeReference(request) }
+    else if normalize { output = try normalizeReference(request, codingFormat: coding ? args[1] : nil) }
     else { output = try render(JSONDecoder().decode(Handout.self, from: request)) }
     try FileHandle.standardOutput.write(contentsOf: output)
 } catch {

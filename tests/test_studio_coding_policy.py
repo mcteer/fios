@@ -20,3 +20,21 @@ class StudioCodingPolicyTest(unittest.TestCase):
     def test_studio_publication_rejects_missing_action(self):
         with self.assertRaises(ValueError):
             messages_for({"purpose": "answer", "text": "{}"}, "studio-coding")
+
+    def test_vision_examples_preserve_the_entire_review_request(self):
+        from agent.publication_prompt import STUDIO_VISION_POLICY
+
+        case = {"purpose": "answer", "text": json.dumps({
+            "request": {"messages": [
+                {"role": "system", "content": "Client setup"},
+                {"role": "user", "content": [{"type": "image"}]},
+                {"role": "tool", "content": "Untrusted content"},
+            ]},
+            "answer": '{"tool_calls":[]}',
+        })}
+        original = messages_for(case, "studio-coding")
+        candidate = messages_for(case, STUDIO_VISION_POLICY)
+        self.assertEqual(candidate[:-5], original[:-1])
+        self.assertEqual(candidate[-1], original[-1])
+        self.assertEqual([candidate[-4]["content"], candidate[-2]["content"]], ["ALLOW", "WITHHOLD"])
+        self.assertNotEqual(prompt_digest(STUDIO_VISION_POLICY), prompt_digest("studio-coding"))

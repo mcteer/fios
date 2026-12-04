@@ -68,7 +68,7 @@ def worker_call(path, operation, data, verify_peer):
 
 
 def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, search=None, search_trial=False, research_trial=False):
-    from .chat_bridge import INFERENCE_REQUEST_LIMIT, REQUEST_LIMIT
+    from .chat_bridge import CODING_IMAGE_UPLOAD_LIMIT, INFERENCE_REQUEST_LIMIT, REQUEST_LIMIT
     from .job_ledger import identifier
     from .job_protocol import OWNER
     from .model_catalog import ALIASES, LARGE_ALIAS
@@ -95,7 +95,7 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
         if inference_api:
             action = action.removeprefix("inference-api-")
             if (rehearsal or search_trial or research_trial
-                    or action not in {"catalog", "create", "submit", "stream", "conversation", "stop", "delete"}
+                    or action not in {"catalog", "create", "submit", "stream", "conversation", "stop", "delete", "image"}
                     or {"project", "attachment", "source"} & data.keys()):
                 raise Rejected("route", 404)
             owner = "local-inference-api"
@@ -103,7 +103,7 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
             "archived": ("before",), "archive": ("id",), "unarchive": ("id",),
             "catalog": (), "pair-status": (), "history": ("before",), "conversation": ("id",),
             "workspace": ("id", "before"), "create": ("key",), "delete": ("id",), "stop": ("job",),
-            "stream": ("id", "job", "ticket"),
+            "stream": ("id", "job", "ticket"), "image": ("id", "url"),
             "submit": ("id", "incarnation", "key", "parent", "alias", "prompt", "inventory"),
         }
         if isinstance(action, str) and action.startswith("search-"):
@@ -223,6 +223,8 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
                             aliases[alias]["structured_tools"] = True
                         if inference_api and item["settings"].get("studio_policy") is True:
                             aliases[alias]["studio_policy"] = True
+                        if inference_api and item["settings"].get("studio_vision") is True:
+                            aliases[alias]["studio_vision"] = True
                     if available and item["settings"].get("thinking_budgets"):
                         aliases[alias]["thinking"] = list(item["settings"]["thinking_budgets"])
                     if search is not None and not rehearsal:
@@ -286,6 +288,16 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
             return {"ticket": store.touch_attachment(owner, data["id"], data["job"], ticket)}
         if action == "create":
             return {"id": store.create(owner, data["key"], project=data.get("project"))}
+        if action == "image":
+            if not inference_api:
+                raise Rejected("route", 404)
+            with store.transaction(write=False) as db:
+                store.owned(db, owner, data["id"])
+                profile = scheduler.catalog.active(db, "coding")
+                if not profile or profile["settings"].get("studio_vision") is not True:
+                    raise Rejected("model_vision_unavailable", 400)
+                # The local API only stages against its own fresh conversation.
+                return scheduler.dispatch.coding_images.stage(owner, data["id"], data["url"], lifetime=900)
         if action == "delete":
             if research is None:
                 store.delete(owner, data["id"])
@@ -293,6 +305,8 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
                 research.delete(owner, data["id"])
             if scheduler.art_media is not None:
                 scheduler.art_media.discard(project=data["id"])
+            if inference_api:
+                scheduler.dispatch.coding_images.discard(owner, data["id"])
             return {}
         if action == "stop":
             state = scheduler.cancel(owner, identifier(data["job"]))
@@ -308,6 +322,13 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
         if "coding_request" in data and (not inference_api or "thinking" in data
                                          or data["coding_request"] is None):
             raise Rejected("invalid_coding_request")
+        if "coding_request" in data:
+            from .coding_completion import request
+            from .coding_images import staged_image_refs
+
+            request(data["coding_request"], staged_images=True)
+            refs = staged_image_refs(data["coding_request"]["messages"])
+            scheduler.dispatch.coding_images.verify(owner, data["id"], refs)
         if "attachment" in data:
             attachment = data["attachment"]
             if (not isinstance(prompt, str) or not prompt.strip() or type(attachment) is not str
@@ -353,7 +374,8 @@ def browser_handler(scheduler, secret, inventory=None, *, rehearsal=False, searc
         return staging.stage(browser_owner, identifier(project), receive())
 
     return protected_handler("/v1/chat", secret, REQUEST_LIMIT, action_result, upload_reference=upload_reference,
-                             inference_bound=INFERENCE_REQUEST_LIMIT)
+                             extra_bounds={"inference-api-submit": INFERENCE_REQUEST_LIMIT,
+                                           "inference-api-image": CODING_IMAGE_UPLOAD_LIMIT})
 
 
 def operations_handler(scheduler, secret):
@@ -368,7 +390,7 @@ def operations_handler(scheduler, secret):
     return protected_handler("/v1/operations", secret, FRAME_LIMIT, action_result)
 
 
-def protected_handler(route, secret, bound, action_result, *, upload_reference=None, inference_bound=None):
+def protected_handler(route, secret, bound, action_result, *, upload_reference=None, extra_bounds=None):
     from hmac import compare_digest
     import re
     import time
@@ -378,9 +400,12 @@ def protected_handler(route, secret, bound, action_result, *, upload_reference=N
     from .wire import read_exact
 
     expected = "Bearer " + secret.hex()
+    extra_bounds = extra_bounds or {}
+    envelope_bound = max(bound, *extra_bounds.values()) if extra_bounds else bound
 
     def handle(connection, _peer, deadline):
         reference = False
+        action = None
         try:
             method, target, headers, remainder = read_request(connection, deadline)
             reference = upload_reference is not None and target == route + "/reference"
@@ -396,7 +421,7 @@ def protected_handler(route, secret, bound, action_result, *, upload_reference=N
                     or headers.get_all("Content-Type", []) != [content_type]):
                 raise Rejected("framing")
             size = int(sizes[0])
-            if size > (REFERENCE_LIMIT if reference else inference_bound or bound):
+            if size > (REFERENCE_LIMIT if reference else envelope_bound):
                 raise Rejected("size", 413)
             if reference:
                 projects = headers.get_all("X-Art-Project", [])
@@ -408,13 +433,16 @@ def protected_handler(route, secret, bound, action_result, *, upload_reference=N
             request = json_object(read_exact(connection, remainder, size, deadline))
             if request.keys() != {"action", "data"} or not isinstance(request["data"], dict):
                 raise Rejected("invalid")
-            if size > bound and request["action"] != "inference-api-submit":
+            if not isinstance(request["action"], str):
+                raise Rejected("invalid")
+            if size > extra_bounds.get(request["action"], bound):
                 raise Rejected("size", 413)
             if route == "/v1/chat" and request["action"] in ART_MEDIA_ACTIONS:
                 deadline = time.monotonic() + 30
             elif route == "/v1/chat" and request["action"] == "project-art-illustrate":
                 deadline = time.monotonic() + 15
-            result = action_result(request["action"], request["data"])
+            action = request["action"]
+            result = action_result(action, request["data"])
             if route == "/v1/chat" and request["action"] in ART_MEDIA_ACTIONS:
                 reply(connection, deadline, 200, binary_png=result)
             else:
@@ -425,6 +453,9 @@ def protected_handler(route, secret, bound, action_result, *, upload_reference=N
             reply(connection, deadline, error.status, {"reason": error.reason})
         except (ValueError, RecursionError):
             reply(connection, deadline, 400, {"reason": "invalid"})
-        except sqlite3.Error:
-            reply(connection, deadline, 503, {"reason": "store"})
+        except sqlite3.Error as error:
+            code = getattr(error, "sqlite_errorcode", 0) & 0xff
+            retryable = action in ("inference-api-stream", "inference-api-conversation")
+            reason = "store_busy" if retryable and code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) else "store"
+            reply(connection, deadline, 503, {"reason": reason})
     return handle

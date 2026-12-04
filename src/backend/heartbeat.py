@@ -198,7 +198,9 @@ def worker_handler(ledger, context, scheduler=None):
                     if type(version) is not int or version != 1:
                         raise Rejected("invalid")
                     with ledger.lock:
-                        lane = "art-media" if data_routes[target] in ART_OPERATIONS else "inference"
+                        operation = data_routes[target]
+                        lane = ("art-media" if operation in ART_OPERATIONS
+                                else "coding-media" if operation == "coding-image" else "inference")
                         ledger.authorize(node, pin, lane)
 
                     def verify_peer():

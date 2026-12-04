@@ -321,7 +321,7 @@ class ConversationStore:
                 raise Rejected("invalid_coding_route")
             from .coding_completion import request
 
-            request(coding_request)
+            request(coding_request, staged_images=True)
             prompt = encoded(coding_request)
         if parent is not None:
             identifier(parent)
@@ -389,6 +389,9 @@ class ConversationStore:
                     deadline = max(deadline, 360)
                 if coding_request is not None and candidate["settings"].get("structured_tools") is not True:
                     raise Rejected("model_tools_unavailable", 503)
+                if (coding_request is not None and candidate["settings"].get("studio_vision") is not True
+                        and any(isinstance(message["content"], list) for message in coding_request["messages"])):
+                    raise Rejected("model_vision_unavailable", 400)
                 if coding_request is not None and size > 64 * 1024 and candidate["settings"].get("studio_policy") is not True:
                     raise Rejected("too_large", 413)
                 if candidate["settings"].get("studio_policy") is True and coding_request is None:
