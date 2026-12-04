@@ -455,7 +455,7 @@ def protected_handler(route, secret, bound, action_result, *, upload_reference=N
             reply(connection, deadline, 400, {"reason": "invalid"})
         except sqlite3.Error as error:
             code = getattr(error, "sqlite_errorcode", 0) & 0xff
-            retryable = action in ("inference-api-stream", "inference-api-conversation")
+            retryable = action in ("stream", "conversation", "inference-api-stream", "inference-api-conversation")
             reason = "store_busy" if retryable and code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) else "store"
             reply(connection, deadline, 503, {"reason": reason})
     return handle

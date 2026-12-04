@@ -438,6 +438,30 @@ class WorkspaceScenarios(EnrolledStudioFixture, unittest.TestCase):
             worker.step()
             self.assertEqual(runtime.loaded, after < 300)
 
+    def test_browser_stream_recovers_from_a_busy_conversation_poll(self):
+        from unittest.mock import patch
+        from backend.chat_bridge import BridgeError
+
+        thread = self.thread()
+        call = self.server.chat.call
+        busy = True
+        tickets = []
+
+        def briefly_busy(action, data):
+            nonlocal busy
+            if action == "stream":
+                tickets.append(data["ticket"])
+            if action == "conversation" and busy and tickets:
+                busy = False
+                raise BridgeError("store_busy", 503)
+            return call(action, data)
+
+        with patch.object(self.server.chat, "call", side_effect=briefly_busy):
+            self.text(thread, CODE, "coding")
+        self.assertFalse(busy)
+        self.assertIsNone(tickets[0])
+        self.assertIsNotNone(tickets[1])
+
     def test_current_local_events_route_to_search_or_keep_the_draft(self):
         thread = self.thread()
         previous = self.text(thread, "What's the date today?", "general-chat")
