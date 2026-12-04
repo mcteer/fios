@@ -12,6 +12,7 @@ from threading import BoundedSemaphore
 import time
 
 from . import coding_completion
+from .coding_images import MAX_IMAGES, MAX_IMAGE_BYTES, MAX_IMAGE_REFERENCES, validate_parts
 from .chat_bridge import BridgeError, ChatBridge
 from .enrollment import Rejected
 
@@ -34,13 +35,20 @@ def completion_request(body):
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages or len(messages) > 128:
         raise BridgeError("invalid_messages", 400)
-    structured = "tools" in body
+    image_request = any(
+        isinstance(message, dict) and isinstance(message.get("content"), list)
+        and any(isinstance(part, dict) and part.get("type") == "image_url" for part in message["content"])
+        for message in messages
+    )
+    structured = "tools" in body or image_request
     if structured and body["model"] not in ("coding", *coding_completion.STUDIO_MODELS):
         raise BridgeError("model_tools_unavailable", 400)
     fields = {"role", "content"}
     if structured:
         fields.update({"tool_calls", "tool_call_id"})
     normalized = []
+    image_count = 0
+    image_urls = set()
     for message in messages:
         if (not isinstance(message, dict) or message.keys() - fields
                 or not {"role", "content"} <= message.keys()
@@ -52,6 +60,14 @@ def completion_request(body):
             and part["type"] == "text" and isinstance(part["text"], str) for part in content
         ):
             content = "".join(part["text"] for part in content)
+        elif isinstance(content, list) and any(isinstance(part, dict) and part.get("type") == "image_url"
+                                               for part in content):
+            image_count += validate_parts(content, message["role"])
+            image_urls.update(part["image_url"]["url"] for part in content if part["type"] == "image_url")
+            if image_count > MAX_IMAGE_REFERENCES or len(image_urls) > MAX_IMAGES:
+                raise BridgeError("too_many_images", 413)
+            normalized.append(message)
+            continue
         if not (structured and content is None and "tool_calls" in message) and (
             not isinstance(content, str) or "\0" in content
         ):
@@ -64,8 +80,9 @@ def completion_request(body):
         raise BridgeError("invalid_messages", 400)
     payload = None
     if structured:
-        payload = {"messages": messages, "tools": body["tools"]}
-        coding_completion.request(payload)
+        payload = {"messages": messages, "tools": body.get("tools", [])}
+        if not image_count:
+            coding_completion.request(payload)
         payload["messages"] = coding_completion.normalize_messages(messages)
         prompt = ""
     else:
@@ -167,12 +184,17 @@ class InferenceHandler(BaseHTTPRequestHandler):
                         or not lengths[0].isascii() or not lengths[0].isdigit() or len(lengths[0]) > 8):
                     raise BridgeError("invalid_length", 400)
                 length = int(lengths[0])
-                if not 1 <= length <= coding_completion.STUDIO_REQUEST_BYTES:
+                if not 1 <= length <= coding_completion.STUDIO_REQUEST_BYTES + MAX_IMAGES * 4 * ((MAX_IMAGE_BYTES + 2) // 3):
                     raise BridgeError("invalid_length", 413)
                 if self.headers.get_content_type() != "application/json":
                     raise BridgeError("invalid_content_type", 415)
                 try:
                     request = completion_request(coding_completion.decode(self.rfile.read(length)))
+                    payload = request[-1]
+                    if (length > coding_completion.STUDIO_REQUEST_BYTES
+                            and not (payload and any(isinstance(message["content"], list)
+                                                     for message in payload["messages"]))):
+                        raise BridgeError("invalid_length", 413)
                 except Rejected as error:
                     raise BridgeError(error.reason, error.status) from None
                 except (ValueError, RecursionError) as error:
@@ -202,6 +224,9 @@ class InferenceHandler(BaseHTTPRequestHandler):
             raise BridgeError("model_unavailable", 503)
         if payload is not None and entry.get("structured_tools") is not True:
             raise BridgeError("model_tools_unavailable", 503)
+        images = payload is not None and any(isinstance(m["content"], list) for m in payload["messages"])
+        if images and entry.get("studio_vision") is not True:
+            raise BridgeError("model_vision_unavailable", 400)
         if payload is None and entry.get("studio_policy") is True:
             try:
                 payload = {"messages": coding_completion.normalize_messages(messages), "tools": []}
@@ -223,6 +248,20 @@ class InferenceHandler(BaseHTTPRequestHandler):
             ]})
 
         try:
+            if images:
+                staged = {}
+                for message in payload["messages"]:
+                    if isinstance(message["content"], list):
+                        for index, part in enumerate(message["content"]):
+                            if part["type"] != "image_url":
+                                continue
+                            url = part["image_url"]["url"]
+                            if url not in staged:
+                                staged[url] = {"type": "coding_image", **self.call("image", {
+                                    "id": conversation, "url": url,
+                                })}
+                            message["content"][index] = staged[url]
+                coding_completion.request(payload, staged_images=True)
             job = self.call("submit", {
                 "id": conversation, "key": secrets.token_hex(16), "incarnation": catalog["incarnation"],
                 "parent": None, "alias": "coding" if target else alias, "prompt": prompt, "inventory": False,
@@ -231,9 +270,23 @@ class InferenceHandler(BaseHTTPRequestHandler):
             })["job"]
             ticket = None
             deadline = time.monotonic() + 905
+            busy_polls = 0
             while time.monotonic() < deadline:
-                ticket = self.call("stream", {"id": conversation, "job": job, "ticket": ticket})["ticket"]
-                turns = self.call("conversation", {"id": conversation, "alias": "coding" if target else alias})["turns"]
+                try:
+                    ticket = self.call("stream", {"id": conversation, "job": job, "ticket": ticket})["ticket"]
+                    turns = self.call("conversation", {
+                        "id": conversation, "alias": "coding" if target else alias,
+                    })["turns"]
+                except BridgeError as error:
+                    if error.status != 503 or str(error) != "store_busy" or busy_polls >= 3:
+                        raise
+                    # Polls may collide with a worker committing its result.
+                    # A busy transaction has rolled back, so the ticket stays valid.
+                    busy_polls += 1
+                    if select([self.connection], [], [], 0.2)[0]:
+                        return
+                    continue
+                busy_polls = 0
                 turn = next((turn for turn in turns if turn["job"] == job), None)
                 if turn is None:
                     raise BridgeError("job_unavailable", 503)
@@ -261,7 +314,7 @@ class InferenceHandler(BaseHTTPRequestHandler):
             if payload is not None:
                 try:
                     result = coding_completion.result(
-                        coding_completion.decode(answer), coding_completion.request(payload)
+                        coding_completion.decode(answer), coding_completion.request(payload, staged_images=images)
                     )
                 except Rejected:
                     raise BridgeError("invalid_coding_result", 502) from None

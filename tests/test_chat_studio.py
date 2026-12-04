@@ -1354,6 +1354,51 @@ class StudioChatTests(EnrolledStudioFixture, unittest.TestCase):
         self.assertEqual(output, [payload])
         self.assertEqual(receiver.transfers, {})
 
+    def test_coding_image_requires_current_grant_and_reference_in_snapshot(self):
+        from unittest.mock import patch
+
+        self.scheduler.cancel("owner", self.job)
+        conversation = self.store.create("owner", "image-test")
+        images = self.scheduler.dispatch.coding_images
+        url = "data:image/png;base64," + base64.b64encode(b"x" * (208 * 1024)).decode()
+        staged = images.stage("owner", conversation, url, lifetime=60)
+        unused = images.stage("owner", conversation, url, lifetime=60)
+        active = self.catalog.active
+
+        def vision_fixture(db, alias):
+            item = active(db, alias)
+            if item is not None and alias == "coding":
+                return {**item, "settings": {**item["settings"], "studio_vision": True}}
+            return item
+
+        with patch.object(self.catalog, "active", side_effect=vision_fixture):
+            self.store.submit("owner", conversation, self.jobs.context(), "image-turn", None,
+                              "coding", "", False, coding_request={
+                                  "messages": [{"role": "user", "content": [
+                                      {"type": "coding_image", **staged}]}], "tools": [],
+                              }, coding_api=True)
+            self.call("studio-a", "jobs", "capacity", self.capacity(1))
+            assignment = self.call("studio-a", "jobs", "poll", {})
+            grant = {name: assignment[name] for name in ("job", "epoch", "grant", "generation")}
+            self.call("studio-a", "jobs", "ready", grant)
+            location = {**grant, "handle": staged["handle"], "cursor": 0}
+            with self.assertRaisesRegex(Rejected, "unreviewed_prompt"):
+                self.call("studio-a", "inference", "coding-image", location)
+            snapshot = self.call("studio-a", "inference", "prompt", {**grant, "cursor": 0})
+            self.assertNotIn(b"base64,", base64.b64decode(snapshot["data"]))
+            with self.assertRaisesRegex(Rejected, "fenced"):
+                self.call("studio-b", "inference", "coding-image", location)
+            with self.assertRaisesRegex(Rejected, "unknown_image"):
+                self.call("studio-a", "inference", "coding-image", {**location, "handle": unused["handle"]})
+            first = self.call("studio-a", "inference", "coding-image", location)
+            self.assertEqual(first["digest"], staged["digest"])
+            last = self.call("studio-a", "inference", "coding-image", {**location, "cursor": first["cursor"]})
+            self.assertEqual(first["data"] + last["data"], url)
+            self.assertIsNone(last["cursor"])
+            self.scheduler.cancel("owner", grant["job"])
+            with self.assertRaisesRegex(Rejected, "fenced"):
+                self.call("studio-a", "inference", "coding-image", location)
+
     def test_wrong_peer_old_session_and_revoked_pin_cannot_fetch_prompt(self):
         self.call("studio-a", "jobs", "capacity", self.capacity(1))
         assignment = self.call("studio-a", "jobs", "poll", {})

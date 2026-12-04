@@ -10,15 +10,34 @@ STUDIO_MODELS = {"flash-next-edge-a": "studio-a", "flash-next-edge-b": "studio-b
 STUDIO_REQUEST_BYTES = 128 * 1024
 
 
-def studio_review(revision, request, answer):
+def studio_review(revision, request, answer, *, image_policy=None):
     """Bind a worker's approval to both exact payloads of one coding grant."""
     from .job_ledger import encoded
 
-    return {
+    approval = {
         "revision": revision,
         "input": sha256(encoded(request).encode("ascii")).hexdigest(),
         "output": sha256(answer.encode("utf-8")).hexdigest(),
     }
+    if image_policy is not None:
+        approval["image_policy"] = image_policy
+    return approval
+
+
+def studio_policy_request(request):
+    """Keep an image's role and position without presenting internal handles as user text."""
+    from .coding_images import staged_image_refs
+
+    if not staged_image_refs(request["messages"]):
+        return request
+    messages = []
+    for message in request["messages"]:
+        content = message["content"]
+        if isinstance(content, list):
+            content = [{"type": "image"} if part["type"] == "coding_image" else part for part in content]
+        messages.append({**message, "content": content})
+    return {**request, "messages": messages}
+
 
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 CALL_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
@@ -128,7 +147,7 @@ def normalize_messages(messages):
     return [{"role": "system", "content": "\n\n".join(instructions)}, *history]
 
 
-def request(value):
+def request(value, *, staged_images=False):
     if (not isinstance(value, dict) or value.keys() != {"messages", "tools"}
             or not isinstance(value["tools"], list) or len(value["tools"]) > 32
             or not isinstance(value["messages"], list) or not 1 <= len(value["messages"]) <= 128):
@@ -152,15 +171,21 @@ def request(value):
         definitions[name] = schema
     pending = set()
     seen = set()
+    if staged_images:
+        from .coding_images import staged_image_refs
+
+        staged_image_refs(value["messages"])
     for message in value["messages"]:
         if not isinstance(message, dict) or "content" not in message:
             raise Rejected("invalid_messages")
         role = message.get("role")
         content = message["content"]
+        valid_content = isinstance(content, str) or (staged_images and isinstance(content, list)
+                                                     and role in ("user", "tool"))
         if role == "tool":
             identifier = message.get("tool_call_id")
             if (message.keys() != {"role", "content", "tool_call_id"} or not isinstance(identifier, str)
-                    or identifier not in pending or not isinstance(content, str)):
+                    or identifier not in pending or not valid_content):
                 raise Rejected("unmatched_tool_result")
             pending.remove(identifier)
         elif pending:
@@ -174,7 +199,7 @@ def request(value):
             if seen & pending:
                 raise Rejected("duplicate_tool_call")
             seen.update(pending)
-        elif (role not in ("system", "user", "assistant") or not isinstance(content, str)
+        elif (role not in ("system", "user", "assistant") or not valid_content
               or message.keys() != {"role", "content"}):
             raise Rejected("invalid_messages")
     if pending or value["messages"][-1]["role"] not in ("user", "tool"):

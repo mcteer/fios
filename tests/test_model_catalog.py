@@ -70,6 +70,28 @@ class ProfileTests(unittest.TestCase):
             with self.assertRaises(Rejected):
                 Profile.parse(invalid)
 
+    def test_vision_promotion_requires_enrolled_and_harness_image_evidence(self):
+        from backend.model_catalog import Catalog, Profile
+
+        manifest = {**self.manifest(), "alias": "coding", "host_class": "m3-ultra-studio",
+                    "context": 32768, "output": 2048,
+                    "settings": {"temperature": 0.7, "sampling": "flash-next-instruct",
+                                 "structured_tools": True, "studio_policy": True,
+                                 "studio_vision": True, "image_policy": "f" * 64}}
+        profile = Profile.parse(manifest).document()
+        checks = dict.fromkeys(("quality", "publication", "context", "cancellation",
+                                "cleanup", "license", "rollback", "tool_roundtrip"), True)
+        report = dict(artifact=profile["artifact"], policy=profile["policy"], evaluation=profile["evaluation"],
+                      runtime=profile["engine"], host_build="25C11", cold_trials=1, warm_trials=5,
+                      latency_limit_ms=120000, worst_latency_ms=42000, checks=checks)
+        with self.assertRaisesRegex(Rejected, "invalid_evidence"):
+            Catalog.validate_report(profile, report, True)
+        checks.update(image_roundtrip=True, fx_image_loop=True, pi_image_loop=False)
+        with self.assertRaisesRegex(Rejected, "invalid_evidence"):
+            Catalog.validate_report(profile, report, True)
+        checks["pi_image_loop"] = True
+        Catalog.validate_report(profile, report, True)
+
     def test_invalid_caps_and_host_are_rejected(self):
         from backend.model_catalog import Profile
 

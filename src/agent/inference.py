@@ -250,7 +250,7 @@ def generate_tool_completion(port, messages, tools, **settings):
     Callers must include tools in the pinned-template token count and retain
     the execution grant through publication. This adapter never runs tools.
     """
-    if not isinstance(tools, list) or not 1 <= len(tools) <= 32:
+    if not isinstance(tools, list) or len(tools) > 32:
         raise Rejected("invalid_tools")
     names = set()
     for entry in tools:

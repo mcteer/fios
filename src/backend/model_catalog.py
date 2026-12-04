@@ -141,7 +141,9 @@ class Profile:
         elif alias == "coding":
             allowed_settings += ({"temperature", "thinking_budgets"}, {"temperature", "structured_tools"},
                                  {"temperature", "structured_tools", "sampling"},
-                                 {"temperature", "structured_tools", "sampling", "studio_policy"})
+                                 {"temperature", "structured_tools", "sampling", "studio_policy"},
+                                 {"temperature", "structured_tools", "sampling", "studio_policy",
+                                  "studio_vision", "image_policy"})
         if (not isinstance(settings, dict) or settings.keys() not in allowed_settings
                 or ("structured_tools" in settings and settings["structured_tools"] is not True)
                 or (research and settings["enable_thinking"] is not True)
@@ -155,6 +157,12 @@ class Profile:
                                        or total > (32768 if settings.get("studio_policy") is True else 16384)):
             raise Rejected("invalid_profile")
         if "studio_policy" in settings and settings["studio_policy"] is not True:
+            raise Rejected("invalid_profile")
+        if "studio_vision" in settings and (
+            settings["studio_vision"] is not True or settings["studio_policy"] is not True
+            or not isinstance(settings["image_policy"], str)
+            or not re.fullmatch(r"[a-f0-9]{64}", settings["image_policy"])
+        ):
             raise Rejected("invalid_profile")
         if "thinking_budgets" in settings:
             budgets = settings["thinking_budgets"]
@@ -743,6 +751,8 @@ class Catalog:
         checks = {"quality", "publication", "context", "cancellation", "cleanup", "license", "rollback"}
         if manifest["settings"].get("structured_tools"):
             checks.add("tool_roundtrip")
+        if manifest["settings"].get("studio_vision"):
+            checks.update(("image_roundtrip", "fx_image_loop", "pi_image_loop"))
         if (not isinstance(report, dict) or report.keys() != fields
                 or any(report[key] != manifest[field] for key, field in matches.items())
                 or not isinstance(report["host_build"], str)

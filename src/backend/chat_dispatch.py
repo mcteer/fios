@@ -7,6 +7,8 @@ import json
 import re
 
 from . import coding_completion
+from .coding_image_transfer import CodingImages
+from .coding_images import staged_image_refs
 from .enrollment import Rejected
 from .job_ledger import encoded, integer
 from agent.search_prompt import search_instructions
@@ -19,6 +21,7 @@ CONTEXT_BYTES = 80 * 1024
 GRANT = {"job", "generation", "grant", "epoch"}
 OPERATIONS = {
     "prompt": GRANT | {"cursor"},
+    "coding-image": GRANT | {"handle", "cursor"},
     "append": GRANT | {"sequence", "data"},
     "publish": GRANT | {"frames"},
     "project-options": GRANT | {"cursor"},
@@ -35,6 +38,7 @@ class Dispatch:
         self.policy_revision = policy_revision
         self.search_input_checker = search_input_checker
         self.coding_policy = coding_policy
+        self.coding_images = CodingImages(conversations.jobs.wall)
         self.policy_deadline = 123 if coding_policy else 63 if long_context else 12
 
     def expected_policy(self, alias, *, coding_api=False):
@@ -67,6 +71,28 @@ class Dispatch:
                 service.authorize_step(db, data["job"])
             return profile
 
+        if operation == "coding-image":
+            with lock, self.conversations.transaction(write=False) as db:
+                profile = authorize(db)
+                if profile["settings"].get("studio_vision") is not True:
+                    raise Rejected("model_vision_unavailable", 400)
+                snapshot = self.snapshot(db, data["job"])
+                if snapshot is None:
+                    raise Rejected("unreviewed_prompt", 409)
+                transcript = coding_completion.decode(snapshot)
+                refs = dict(staged_image_refs(transcript["messages"]))
+                handle = data["handle"]
+                if not isinstance(handle, str) or handle not in refs:
+                    raise Rejected("unknown_image", 404)
+                row = db.execute("SELECT owner,conversation FROM content.turns WHERE job=? AND state='active'",
+                                 (data["job"],)).fetchone()
+                if row is None:
+                    raise Rejected("fenced", 409)
+                page = self.coding_images.page(row["owner"], row["conversation"], handle, data["cursor"])
+                if page["digest"] != refs[handle]:
+                    raise Rejected("invalid_image")
+                return page
+
         if operation == "publish":
             with lock, self.conversations.transaction(write=False) as db:
                 profile = authorize(db)
@@ -97,15 +123,20 @@ class Dispatch:
 
             transcript = json.loads(snapshot)
             if isinstance(transcript, dict):
-                names = coding_completion.request(transcript)
+                names = coding_completion.request(
+                    transcript, staged_images=profile["settings"].get("studio_vision") is True)
                 coding_completion.result(coding_completion.decode(answer), names)
             studio_policy = profile["settings"].get("studio_policy") is True
             if studio_policy:
                 # Only the enrolled worker holding this grant can attest the
                 # input and output that the controller reconstructed.
                 if (slot not in coding_completion.STUDIO_MODELS.values() or not isinstance(transcript, dict)
-                        or self.coding_policy != (profile["policy"], None)
-                        or data.get("review") != coding_completion.studio_review(profile["policy"], transcript, answer)):
+                        or self.coding_policy != (profile["policy"], None)):
+                    raise Rejected("publication_unavailable", 503)
+                image_policy = profile["settings"].get("image_policy") if staged_image_refs(transcript["messages"]) else None
+                if data.get("review") != coding_completion.studio_review(
+                    profile["policy"], transcript, answer, image_policy=image_policy
+                ):
                     raise Rejected("publication_unavailable", 503)
             elif "review" in data:
                 raise Rejected("invalid")
@@ -270,7 +301,8 @@ class Dispatch:
         if db.execute("SELECT 1 FROM content.coding_completions WHERE job=?", (job,)).fetchone():
             if profile["alias"] != "coding":
                 raise Rejected("invalid_coding_route")
-            coding_completion.request(coding_completion.decode(row["prompt"]))
+            coding_completion.request(coding_completion.decode(row["prompt"]),
+                                      staged_images=profile["settings"].get("studio_vision") is True)
             return row["prompt"]
         from .project_generation import current
         project = current(db, job)

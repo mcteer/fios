@@ -216,11 +216,21 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         ticket = None
+        busy_polls = 0
         try:
             while time.monotonic() < deadline:
-                attach = bridge.call("stream", {"id": conversation, "job": job, "ticket": ticket})
-                ticket = attach["ticket"]
-                data = bridge.call("conversation", {"id": conversation})
+                try:
+                    attach = bridge.call("stream", {"id": conversation, "job": job, "ticket": ticket})
+                    ticket = attach["ticket"]
+                    data = bridge.call("conversation", {"id": conversation})
+                except BridgeError as error:
+                    if error.status != 503 or str(error) != "store_busy" or busy_polls >= 3:
+                        raise
+                    # The failed transaction rolled back. Keep the last valid ticket.
+                    busy_polls += 1
+                    time.sleep(0.2)
+                    continue
+                busy_polls = 0
                 turn = next((item for item in data["turns"] if item["job"] == job), None)
                 if turn is None:
                     if not started:

@@ -16,7 +16,7 @@ class InferenceWorker:
 
     def __init__(self, control, transfer, describe_capacity, runtime, *, paired_runtime=None, research_runtime=None,
                  sandbox_runtime=None, art_runtime=None, training_runtime=None, narrator_runtime=None,
-                 specialist_art_runtime=None, clock=time.monotonic,
+                 specialist_art_runtime=None, coding_image_runtime=None, clock=time.monotonic,
                  stopping=lambda: False):
         self.control = control
         self.transfer = transfer
@@ -29,6 +29,7 @@ class InferenceWorker:
         self.training_runtime = training_runtime
         self.narrator_runtime = narrator_runtime
         self.specialist_art_runtime = specialist_art_runtime
+        self.coding_image_runtime = coding_image_runtime
         self.clock = clock
         self.stopping = stopping
         self.resident = None
@@ -57,7 +58,7 @@ class InferenceWorker:
     def reconcile(self, offer):
         runtimes = [runtime for runtime in (self.runtime, self.paired_runtime, self.research_runtime,
                                             self.art_runtime, self.training_runtime, self.narrator_runtime,
-                                            self.specialist_art_runtime)
+                                            self.specialist_art_runtime, self.coding_image_runtime)
                     if runtime is not None]
         for runtime in runtimes:
             runtime.stop()
@@ -560,6 +561,10 @@ class InferenceWorker:
                             runtime.stop()
                             return
                 runtime.stop()
+                if self.coding_image_runtime is not None and (getattr(runtime, "profile_document", None) or {}).get(
+                    "settings", {}
+                ).get("studio_vision"):
+                    self.coding_image_runtime.stop()
                 raise
         keep_resident = hasattr(runtime, "preload")
         if keep_resident:
@@ -626,6 +631,51 @@ class InferenceWorker:
         self.control("finish", {**grant, "result": "ok", "usage": usage, **diagnostics,
                                 **({"resident": runtime.revision} if keep_resident else {})})
 
+    def review_coding_images(self, payload, grant, image_policy):
+        """Normalize and check the exact pixels that enter Flash Next."""
+        from hashlib import sha256
+
+        from backend.coding_images import MAX_IMAGE_BYTES, decode_image_url
+        from .art_policy import allowed, digest_for
+        from .coding_image_input import receive_image_url
+
+        reviewer = self.coding_image_runtime
+        if reviewer is None or reviewer.revision != image_policy:
+            raise Rejected("publication_unavailable", 503)
+        images = {}
+        normalized_refs = {}
+        history = []
+        reviewer.arm()
+        try:
+            for message in payload["messages"]:
+                copied = dict(message)
+                if isinstance(message["content"], list):
+                    copied["content"] = []
+                    for part in message["content"]:
+                        if part["type"] == "coding_image" and part["handle"] not in normalized_refs:
+                            url = receive_image_url(lambda handle, cursor: self.transfer(
+                                "coding-image", {**grant, "handle": handle, "cursor": cursor}),
+                                part["handle"], part["digest"])
+                            fmt, raw = decode_image_url(url)
+                            png, _ = reviewer.renderer.normalize_reference(raw, coding_format=fmt)
+                            if len(png) > MAX_IMAGE_BYTES:
+                                raise Rejected("image_too_large", 413)
+                            assessment, checked = reviewer.check_pixels(png, "fantasy")
+                            if not allowed(assessment, style="fantasy", expected_digest=digest_for("fantasy", png),
+                                           checked_digest=checked):
+                                raise Rejected("publication_withheld", 403)
+                            images[part["handle"]] = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+                            normalized_refs[part["handle"]] = {**part, "digest": sha256(png).hexdigest()}
+                        if part["type"] == "coding_image":
+                            part = normalized_refs[part["handle"]]
+                        copied["content"].append(part)
+                history.append(copied)
+        finally:
+            reviewer.stop()
+        if not reviewer.quiescent():
+            raise Rejected("cleanup_required", 409)
+        return {**payload, "messages": history}, images
+
     def generate(self, start, grant, deadline):
         if "trial" in start:
             result = self.paired_runtime.run_trial(start, deadline)
@@ -646,34 +696,46 @@ class InferenceWorker:
             return self.paired_runtime.run_chat(start, payload, deadline)
         runtime = self.execution_runtime(start)
         policy = getattr(runtime, "studio_policy", None)
-        messages, (input_limit, output_limit) = self.messages(
-            grant, max_bytes=STUDIO_REQUEST_BYTES if policy else 80 * 1024)
+        message_limits = {"max_bytes": STUDIO_REQUEST_BYTES} if policy else {}
+        messages, (input_limit, output_limit) = self.messages(grant, **message_limits)
         # The runtime validates the exact pinned template and caps. Its stop
         # operation interrupts generation even when the loopback read is blocked.
         # A capped search reply can terminate halfway through a claim or citation.
         if isinstance(messages, dict):
-            from backend.coding_completion import request, studio_review
+            from backend.coding_completion import request, studio_policy_request, studio_review
+            from backend.coding_images import staged_image_refs
             from backend.job_ledger import encoded
             from .policy_worker import classify
+            from .publication_prompt import STUDIO_VISION_POLICY
             from .text_policy import require_approved
 
-            request(messages)
+            settings = (getattr(runtime, "profile_document", None) or {}).get("settings", {})
+            vision = settings.get("studio_vision") is True
+            request(messages, staged_images=vision)
+            images = vision and staged_image_refs(messages["messages"])
 
             def review(purpose, text):
-                return classify(policy, purpose, text, input_limit=40960, variant="studio-coding")
+                return classify(policy, purpose, text, input_limit=40960,
+                                variant=STUDIO_VISION_POLICY if vision else "studio-coding")
 
             if policy:
-                require_approved(review, "input", encoded(messages))
-            completion, usage = runtime.generate(
-                start["profile"], messages["messages"], input_limit, output_limit, deadline,
-                tools=messages["tools"], preserve_context=True,
-            )
-            answer = json.dumps({
-                "content": completion.text, "finish_reason": completion.finish_reason,
-                "tool_calls": [{"id": call.id, "type": "function",
-                                "function": {"name": call.name, "arguments": call.arguments}}
-                               for call in completion.tool_calls],
-            }, allow_nan=False)
+                policy_request = studio_policy_request(messages)
+                require_approved(review, "input", encoded(policy_request))
+            if images:
+                checked, media = self.review_coding_images(messages, grant, settings["image_policy"])
+                answer, usage = runtime.generate_vision(
+                    start["profile"], checked, media, input_limit, output_limit, deadline)
+            else:
+                completion, usage = runtime.generate(
+                    start["profile"], messages["messages"], input_limit, output_limit, deadline,
+                    tools=messages["tools"], preserve_context=True,
+                )
+                answer = json.dumps({
+                    "content": completion.text, "finish_reason": completion.finish_reason,
+                    "tool_calls": [{"id": call.id, "type": "function",
+                                    "function": {"name": call.name, "arguments": call.arguments}}
+                                   for call in completion.tool_calls],
+                }, allow_nan=False)
             diagnostics = {}
             if policy:
                 # Release the inference process before the checker acquires
@@ -681,8 +743,9 @@ class InferenceWorker:
                 runtime.stop()
                 if not runtime.quiescent():
                     raise Rejected("cleanup_required", 409)
-                require_approved(review, "answer", encoded({"request": messages, "answer": answer}))
-                diagnostics["studio_review"] = studio_review(policy.revision, messages, answer)
+                require_approved(review, "answer", encoded({"request": policy_request, "answer": answer}))
+                diagnostics["studio_review"] = studio_review(
+                    policy.revision, messages, answer, image_policy=settings["image_policy"] if images else None)
             return answer, usage, diagnostics
         if policy:
             raise Rejected("invalid_coding_request")
@@ -758,6 +821,16 @@ def run_host(args, observe):
         from .art_runtime import ArtRuntime
 
         art_runtime = ArtRuntime(args.art_config, args.runtime_state)
+    settings = runtime.profile_document["settings"] if runtime else {}
+    coding_image_runtime = None
+    if settings.get("studio_vision") is True:
+        if args.node == "fios-core" or not args.remote:
+            raise ValueError("Studio vision requires an enrolled worker")
+        from .art_runtime import ArtRuntime
+
+        coding_image_runtime = ArtRuntime(runtime.image_policy_config, args.runtime_state, vision_only=True)
+        if coding_image_runtime.revision != settings["image_policy"]:
+            raise ValueError("Studio image reviewer differs from the serving profile")
     narrator_runtime = None
     if getattr(args, "narrator_config", None):
         from .resident_mlx import ResidentRuntime
@@ -882,6 +955,7 @@ def run_host(args, observe):
                                      research_runtime=research_runtime, sandbox_runtime=sandbox_runtime,
                                      art_runtime=art_runtime, training_runtime=training_runtime,
                                      narrator_runtime=narrator_runtime, specialist_art_runtime=specialist_art_runtime,
+                                     coding_image_runtime=coding_image_runtime,
                                      stopping=stopping.is_set)
             while not stopping.is_set():
                 worker.step()
@@ -913,3 +987,5 @@ def run_host(args, observe):
                 narrator_runtime.stop()
             if specialist_art_runtime:
                 specialist_art_runtime.stop()
+            if coding_image_runtime:
+                coding_image_runtime.stop()

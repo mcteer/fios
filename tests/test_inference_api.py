@@ -4,6 +4,7 @@ import json
 from threading import Thread
 import unittest
 
+from backend.chat_bridge import BridgeError
 from backend.inference_api import InferenceServer
 
 
@@ -24,6 +25,7 @@ class Bridge:
                                                "structured_tools": True}, **self.targeted},
                         "incarnation": "current"},
             "create": {"id": "conversation"},
+            "image": {"handle": "a" * 32, "digest": "b" * 64},
             "submit": {"job": "job"},
             "stream": {"ticket": "ticket"},
             "conversation": {"turns": [{
@@ -79,6 +81,24 @@ class InferenceAPITest(unittest.TestCase):
                 self.assertIn('"total_tokens": 10', events)
                 self.assertIn("data: [DONE]", events)
         self.assertEqual(bridge.calls[-1], ("delete", {"id": "conversation"}))
+
+    def test_busy_status_poll_resumes_with_existing_attachment_ticket(self):
+        class BrieflyBusy(Bridge):
+            def call(self, action, data):
+                if action == "inference-api-conversation" and self.active:
+                    self.active = False
+                    raise BridgeError("store_busy", 503)
+                return super().call(action, data)
+
+        bridge = BrieflyBusy()
+        bridge.active = True
+        with self.connection(bridge) as client:
+            with self.request(client, stream=True) as response:
+                self.assertEqual(response.status, 200)
+                self.assertIn(b"Published answer", response.read())
+        attachments = [data["ticket"] for action, data in bridge.calls if action == "stream"]
+        self.assertEqual(attachments, [None, "ticket"])
+        self.assertEqual(sum(action == "submit" for action, _ in bridge.calls), 1)
 
     def test_disconnect_cancels_job(self):
         bridge = Bridge()
@@ -187,3 +207,36 @@ class InferenceAPITest(unittest.TestCase):
         self.assertEqual(submission["coding_request"], {
             "messages": [{"role": "user", "content": "Hello"}], "tools": [],
         })
+
+    def test_image_is_explicitly_rejected_by_text_only_profile(self):
+        bridge = Bridge()
+        with self.connection(bridge) as client:
+            with self.request(client, messages=[{"role": "user", "content": [
+                {"type": "text", "text": "Describe this image."},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,eA=="}},
+            ]}]) as response:
+                self.assertEqual(response.status, 400)
+                self.assertEqual(json.load(response)["error"]["code"], "model_vision_unavailable")
+        self.assertEqual(bridge.calls, [("catalog", {})])
+
+    def test_vision_uploads_image_separately_from_text_submission(self):
+        bridge = Bridge()
+        bridge.targeted = {"flash-next-edge-a": {
+            "available": True, "reason": "ready", "output": 2048,
+            "structured_tools": True, "studio_vision": True,
+        }}
+        bridge.answer = json.dumps({"content": "Blue", "finish_reason": "stop", "tool_calls": []})
+        uri = "data:image/png;base64,eA=="
+        image = {"type": "image_url", "image_url": {"url": uri}}
+        with self.connection(bridge) as client:
+            with self.request(client, model="flash-next-edge-a", messages=[{"role": "user", "content": [
+                *[image] * 5, {"type": "text", "text": "What color?"},
+            ]}]) as response:
+                self.assertEqual(response.status, 200)
+                response.read()
+        [upload] = [data for action, data in bridge.calls if action == "image"]
+        [submission] = [data for action, data in bridge.calls if action == "submit"]
+        self.assertEqual(upload, {"id": "conversation", "url": uri})
+        self.assertNotIn(uri, json.dumps(submission))
+        self.assertEqual(submission["coding_request"]["messages"][0]["content"][:5],
+                         [{"type": "coding_image", "handle": "a" * 32, "digest": "b" * 64}] * 5)

@@ -24,6 +24,7 @@ OFFLINE = ("(version 1)(allow default)(deny network-outbound (remote ip))"
 PATHS = {"brief_engine", "image_engine", "brief_model", "image_model", "renderer", "vision_engine",
          "vision_model", "vision_processor"}
 TREES = {"brief_engine", "image_engine", "brief_model", "image_model", "vision_engine"}
+VISION_PATHS = {"brief_engine", "renderer", "vision_engine", "vision_model", "vision_processor"}
 
 
 def artifact_identities(paths):
@@ -55,7 +56,7 @@ def artifact_identities(paths):
 
 
 class ArtRuntime:
-    def __init__(self, configuration, state):
+    def __init__(self, configuration, state, *, vision_only=False):
         private_path(configuration)
         private_path(state, directory=True)
         with configuration.open("rb") as stream:
@@ -63,8 +64,9 @@ class ArtRuntime:
         if len(raw) > 16 * 1024 * 1024:
             raise ValueError("Art declaration exceeds its size limit")
         config = json.loads(raw)
+        expected = VISION_PATHS if vision_only else PATHS
         if (not isinstance(config, dict) or config.keys() != {"paths", "files"}
-                or any(not isinstance(config[key], dict) or config[key].keys() != PATHS
+                or any(not isinstance(config[key], dict) or config[key].keys() != expected
                        for key in ("paths", "files"))):
             raise ValueError("Invalid art runtime declaration")
         self.paths = {name: Path(path) for name, path in config["paths"].items()}
@@ -76,6 +78,7 @@ class ArtRuntime:
             "campaign_art.py", "image_profiles.toml", "head_swap.py", "harness.py", "native_executor.py",
             "z_image_edit.py", "inference_worker.py")}
         self.revision = manifest_digest({"files": identities, "source": sources})
+        self.vision_only = vision_only
         self.renderer = HandoutRenderer(self.paths["renderer"], identities["renderer"])
         self.state = state
         self.lock = Lock()
@@ -132,6 +135,8 @@ class ArtRuntime:
             return self.stopped and not self.processes and self.scratch is None
 
     def stage(self, operation, request, media=b""):
+        if self.vision_only:
+            raise Rejected("invalid_media")
         with self.lock:
             if self.stopped:
                 raise Rejected("fenced", 409)

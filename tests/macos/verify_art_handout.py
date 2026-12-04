@@ -110,6 +110,20 @@ def main():
 
         revision = sha256(tool.read_bytes()).hexdigest()
         renderer = HandoutRenderer(tool, revision)
+        normalized, size = renderer.normalize_reference(sample(1600, 800), coding_format="PNG")
+        assert valid_png(normalized, (1024, 512), 1024 * 1024) and size == (1024, 512)
+        assert b"Private GM sentinel" not in normalized
+        webp = base64.b64decode("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA")
+        normalized, size = renderer.normalize_reference(webp, coding_format="WEBP")
+        assert valid_png(normalized, (1, 1), 1024 * 1024) and size == (1, 1)
+        for raw, format_name in ((sample(2049, 1), "PNG"), (webp, "JPEG")):
+            try:
+                renderer.normalize_reference(raw, coding_format=format_name)
+            except Rejected as error:
+                assert error.reason == "invalid_media"
+            else:
+                raise AssertionError("Coding image bounds or declared format were not enforced")
+
         header = struct.pack(">IIBBBBB", 2, 1, 8, 2, 0, 0, 0)
         valid_art = SIGNATURE + chunk(b"IHDR", header) + chunk(
             b"IDAT", zlib.compress(b"\0" + b"\x12\x34\x56" * 2)) + chunk(b"IEND", b"")

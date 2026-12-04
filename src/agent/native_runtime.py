@@ -132,7 +132,8 @@ class NativeRuntime:
         hashed = fields | {"model_files"}
         if purpose == "inference":
             options = hashed | {"environment_manifest", "profile"}
-            supported = (options, options | {"adapter"}, options | {"policy_config"})
+            supported = (options, options | {"adapter"}, options | {"policy_config"},
+                         options | {"policy_config", "image_policy_config"})
         elif purpose == "policy":
             supported = (hashed | {"environment_manifest"},)
         else:
@@ -168,6 +169,7 @@ class NativeRuntime:
         self.adapter = None
         self.adapter_stamp = None
         self.studio_policy = None
+        self.image_policy_config = None
         if purpose:
             profile = Profile.parse(config["profile"]) if purpose == "inference" else None
             document = self.profile_document = profile.document() if profile else None
@@ -231,13 +233,23 @@ class NativeRuntime:
                     policy_config = Path(config.get("policy_config", ""))
                     if not policy_config.is_absolute():
                         raise ValueError("Studio coding requires a pinned local policy config")
+                    from .publication_prompt import STUDIO_VISION_POLICY
+
+                    policy_variant = (STUDIO_VISION_POLICY if document["settings"].get("studio_vision")
+                                      else "studio-coding")
                     self.studio_policy = NativeRuntime(
                         policy_config, state, clock=clock, purpose="policy",
-                        policy_input_limit=40960, policy_variant="studio-coding")
+                        policy_input_limit=40960, policy_variant=policy_variant)
                     if self.studio_policy.revision != document["policy"]:
                         raise ValueError("Studio checker differs from the serving profile")
                 elif "policy_config" in config:
                     raise ValueError("Unexpected Studio checker configuration")
+                if document["settings"].get("studio_vision") is True:
+                    self.image_policy_config = Path(config.get("image_policy_config", ""))
+                    if not self.image_policy_config.is_absolute():
+                        raise ValueError("Studio vision requires a pinned image reviewer")
+                elif "image_policy_config" in config:
+                    raise ValueError("Unexpected image reviewer configuration")
             self.verified_deployment = deployment_stamp(self.engine, self.model)
         self.clock = clock
         self.lock = threading.RLock()
@@ -414,7 +426,8 @@ else:
             if self.process is not None:
                 raise Rejected("runtime_busy", 409)
             self.descriptor = self.acquire_executor()
-            if entry in ("agent.jaccl_executor", "agent.policy_rank", "agent.resident_mlx"):
+            if entry in ("agent.jaccl_executor", "agent.policy_rank", "agent.resident_mlx",
+                         "agent.coding_vision_rank"):
                 launcher = ["-m", entry, "--parent", str(os.getpid())]
             else:
                 path = Path(__file__).with_name("native_executor.py").resolve()
@@ -517,6 +530,45 @@ else:
         if tools is not None:
             return generate_tool_completion(self.port, checked, tools, **settings)
         return generate_text(self.port, checked, **settings)
+
+    def generate_vision(self, revision, payload, images, input_limit, output_limit, deadline):
+        """Run only checked Studio images in the release-owned native rank."""
+        if (revision != self.revision or not self.profile_document["settings"].get("studio_vision")
+                or self.limits != (input_limit, output_limit)):
+            raise Rejected("profile_changed", 409)
+        remaining = deadline - self.clock()
+        if remaining <= 0:
+            raise Rejected("runtime_deadline", 504)
+        environment = self.environment()
+        environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+        child = self.spawn("agent.coding_vision_rank", (str(self.model), str(input_limit), str(output_limit)),
+                           environment, capture=True)
+        raw, _ = child.communicate(json.dumps({"request": payload, "images": images}).encode("ascii"),
+                                   timeout=remaining)
+        if len(raw) > 80 * 1024:
+            raise Rejected("runtime_stream_invalid", 502)
+        try:
+            response = json.loads(raw)
+        except ValueError:
+            # The rank's output can contain request data. Log only its exit status.
+            print(f"Studio vision rank returned no valid response (exit {child.returncode}).", flush=True)
+            raise Rejected("runtime_stream_invalid", 502) from None
+        if child.returncode:
+            reason = response.get("error")
+            if reason == "context_limit":
+                raise Rejected("context_limit", 413)
+            if reason in ("invalid_tool_calls", "invalid_tool_arguments", "invalid_coding_result",
+                          "invalid_usage", "runtime_reasoning_channel"):
+                print(f"Studio vision rank rejected its output ({reason}).", flush=True)
+                raise Rejected(reason, 502)
+            print(f"Studio vision rank failed (exit {child.returncode}).", flush=True)
+            raise Rejected("runtime_unavailable", 503)
+        from backend.coding_completion import request, result
+        from backend.job_ledger import usage_counts
+
+        answer = result(response["answer"], request(payload, staged_images=True))
+        usage = usage_counts(response["usage"], output_limit, input_limit=input_limit)
+        return json.dumps(answer, allow_nan=False), usage
 
     def stop(self):
         self.interrupted.set()

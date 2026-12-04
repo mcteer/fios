@@ -61,7 +61,7 @@ class SearchServiceTests(unittest.TestCase):
         root = Path(self.enterContext(TemporaryDirectory()))
         JobLedger.initialize(root / "jobs.sqlite")
         self.jobs = JobLedger(root / "jobs.sqlite")
-        self.profile = {"revision": "qualified-test", "output": 128, "policy": "fixture"}
+        self.profile = {"revision": "qualified-test", "output": 128, "policy": "fixture", "settings": {}}
         catalog = SimpleNamespace(active=lambda _db, alias: (
             self.profile if alias == "general-chat" else None))
         self.chats = ConversationStore(self.jobs, b"x" * 32, catalog=catalog)

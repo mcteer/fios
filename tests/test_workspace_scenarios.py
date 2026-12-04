@@ -154,6 +154,9 @@ class ImageRunner:
 class WorkspaceScenarios(EnrolledStudioFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
+        # The fixture advances in whole seconds. Use an exact origin so the
+        # idle eviction check reaches its boundary on every runner.
+        self.elapsed = int(self.elapsed) + 1
         self.scheduler.dispatch.policy_revision = POLICY
         self.memory_bytes = 2 * max(RESEARCH_FLOOR, HEADROOM)
         self.callsign = "Lark-" + uuid4().hex[:8]
@@ -437,6 +440,30 @@ class WorkspaceScenarios(EnrolledStudioFixture, unittest.TestCase):
             self.elapsed += delta
             worker.step()
             self.assertEqual(runtime.loaded, after < 300)
+
+    def test_browser_stream_recovers_from_a_busy_conversation_poll(self):
+        from unittest.mock import patch
+        from backend.chat_bridge import BridgeError
+
+        thread = self.thread()
+        call = self.server.chat.call
+        busy = True
+        tickets = []
+
+        def briefly_busy(action, data):
+            nonlocal busy
+            if action == "stream":
+                tickets.append(data["ticket"])
+            if action == "conversation" and busy and tickets:
+                busy = False
+                raise BridgeError("store_busy", 503)
+            return call(action, data)
+
+        with patch.object(self.server.chat, "call", side_effect=briefly_busy):
+            self.text(thread, CODE, "coding")
+        self.assertFalse(busy)
+        self.assertIsNone(tickets[0])
+        self.assertIsNotNone(tickets[1])
 
     def test_current_local_events_route_to_search_or_keep_the_draft(self):
         thread = self.thread()
