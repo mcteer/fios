@@ -1,0 +1,3 @@
+[submodule "litellm-source"]
+	path = litellm-source
+	url = https://github.com/mcteer/litellm.git

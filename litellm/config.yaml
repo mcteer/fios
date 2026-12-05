@@ -1,0 +1,218 @@
+# LiteLLM proxy configuration.
+#
+# Mounted read-only at /app/config.yaml. Restart with `docker compose restart
+# litellm` after editing; `docker compose up -d` does not pick up changes.
+#
+# Backends are the two Mac Studios reached DIRECTLY over the LAN, not through
+# this host's MLX-Serve. Every model is declared twice — once per Studio —
+# under the same model_name, which makes LiteLLM treat them as one model group
+# and route between them. See README "Backend topology".
+
+model_list:
+  # --- Image generation ------------------------------------------------------
+  # Registered for LiteLLM Model Hub's Images filter. Caddy routes the actual
+  # /v1/images/* request directly to the Studio MLX-Serve backends.
+  - model_name: Runpod/FLUX.2-klein-4B-mflux-4bit
+    model_info:
+      mode: image_generation
+    litellm_params:
+      model: openai/Runpod/FLUX.2-klein-4B-mflux-4bit
+      api_base: http://192.168.4.11:11234/v1
+      api_key: os.environ/MLX_EDGE_A_API_KEY
+
+  - model_name: Runpod/FLUX.2-klein-4B-mflux-4bit
+    model_info:
+      mode: image_generation
+    litellm_params:
+      model: openai/Runpod/FLUX.2-klein-4B-mflux-4bit
+      api_base: http://192.168.4.12:11234/v1
+      api_key: os.environ/MLX_EDGE_B_API_KEY
+
+  # --- Native Studio media ---------------------------------------------------
+  - model_name: ddalcu/FastH3-Omni-MLX-Serve-8bit
+    model_info:
+      mode: video_generation
+    litellm_params:
+      model: openai/ddalcu/FastH3-Omni-MLX-Serve-8bit
+      api_base: http://192.168.4.11:11234/v1
+      api_key: os.environ/MLX_EDGE_A_API_KEY
+
+  - model_name: ddalcu/FastH3-Omni-MLX-Serve-8bit
+    model_info:
+      mode: video_generation
+    litellm_params:
+      model: openai/ddalcu/FastH3-Omni-MLX-Serve-8bit
+      api_base: http://192.168.4.12:11234/v1
+      api_key: os.environ/MLX_EDGE_B_API_KEY
+
+  - model_name: mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit
+    model_info:
+      mode: audio_speech
+    litellm_params:
+      model: openai/mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit
+      api_base: http://192.168.4.11:11234/v1
+      api_key: os.environ/MLX_EDGE_A_API_KEY
+
+  - model_name: mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit
+    model_info:
+      mode: audio_speech
+    litellm_params:
+      model: openai/mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit
+      api_base: http://192.168.4.12:11234/v1
+      api_key: os.environ/MLX_EDGE_B_API_KEY
+
+  # --- Aria menu -------------------------------------------------------------
+  # Aria's normal mode: compact and fast.
+  - model_name: aria
+    litellm_params:
+      model: openai/ddalcu/Qwen3.6-35B-A3B-MLX-Serve-4bit
+      api_base: http://192.168.4.11:11234/v1
+      api_key: os.environ/MLX_EDGE_A_API_KEY
+
+  - model_name: aria
+    litellm_params:
+      model: openai/ddalcu/Qwen3.6-35B-A3B-MLX-Serve-4bit
+      api_base: http://192.168.4.12:11234/v1
+      api_key: os.environ/MLX_EDGE_B_API_KEY
+
+  # Aria XHigh: DeepSeek reasoning mode.
+  - model_name: "aria xhigh"
+    litellm_params:
+      model: openai/ddalcu/DeepSeek-V4.1-Flash-1017-MLX-Serve-iQ-MLX-3.0bpw
+      api_base: http://192.168.4.11:11234/v1
+      api_key: os.environ/MLX_EDGE_A_API_KEY
+
+  - model_name: "aria xhigh"
+    litellm_params:
+      model: openai/ddalcu/DeepSeek-V4.1-Flash-1017-MLX-Serve-iQ-MLX-3.0bpw
+      api_base: http://192.168.4.12:11234/v1
+      api_key: os.environ/MLX_EDGE_B_API_KEY
+
+  # --- Qwen3.6 35B A3B, 4-bit -----------------------------------------------
+  # Canonical API alias; both Studios have the model available.
+  - model_name: qwen3.6-35b-a3b
+    litellm_params:
+      model: openai/ddalcu/Qwen3.6-35B-A3B-MLX-Serve-4bit
+      api_base: http://192.168.4.11:11234/v1
+      api_key: os.environ/MLX_EDGE_A_API_KEY
+
+  - model_name: qwen3.6-35b-a3b
+    litellm_params:
+      model: openai/ddalcu/Qwen3.6-35B-A3B-MLX-Serve-4bit
+      api_base: http://192.168.4.12:11234/v1
+      api_key: os.environ/MLX_EDGE_B_API_KEY
+
+  # --- Qwen4 35B A3B, 8-bit -------------------------------------------------
+  # The strongest of the set and the one already resident on edge-a.
+  - model_name: qwen4-35b-a3b
+    litellm_params:
+      model: openai/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit
+      api_base: http://192.168.4.11:11234/v1
+      api_key: os.environ/MLX_EDGE_A_API_KEY
+
+  - model_name: qwen4-35b-a3b
+    litellm_params:
+      model: openai/ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit
+      api_base: http://192.168.4.12:11234/v1
+      api_key: os.environ/MLX_EDGE_B_API_KEY
+
+  # --- GLM-5.3-Flash, iQ 5.1bpw ---------------------------------------------
+  - model_name: glm-5.3-flash
+    litellm_params:
+      model: openai/ddalcu/GLM-5.3-Flash-MLX-Serve-iQ-MLX-5.1bpw
+      api_base: http://192.168.4.11:11234/v1
+      api_key: os.environ/MLX_EDGE_A_API_KEY
+
+  - model_name: glm-5.3-flash
+    litellm_params:
+      model: openai/ddalcu/GLM-5.3-Flash-MLX-Serve-iQ-MLX-5.1bpw
+      api_base: http://192.168.4.12:11234/v1
+      api_key: os.environ/MLX_EDGE_B_API_KEY
+
+  # --- DeepSeek-V4.1-Flash, iQ 3.0bpw ---------------------------------------
+  - model_name: deepseek-v4.1-flash
+    litellm_params:
+      model: openai/ddalcu/DeepSeek-V4.1-Flash-1017-MLX-Serve-iQ-MLX-3.0bpw
+      api_base: http://192.168.4.11:11234/v1
+      api_key: os.environ/MLX_EDGE_A_API_KEY
+
+  - model_name: deepseek-v4.1-flash
+    litellm_params:
+      model: openai/ddalcu/DeepSeek-V4.1-Flash-1017-MLX-Serve-iQ-MLX-3.0bpw
+      api_base: http://192.168.4.12:11234/v1
+      api_key: os.environ/MLX_EDGE_B_API_KEY
+
+  # --- Qwen3.8-Flash-Next, iQ 4.7bpw ----------------------------------------
+  # Advertises 262144 context where the others report 1048576.
+  - model_name: qwen3.8-flash-next-iq
+    litellm_params:
+      model: openai/ddalcu/Qwen3.8-Flash-Next-MLX-Serve-iQ-MLX-4.7bpw
+      api_base: http://192.168.4.11:11234/v1
+      api_key: os.environ/MLX_EDGE_A_API_KEY
+
+  - model_name: qwen3.8-flash-next-iq
+    litellm_params:
+      model: openai/ddalcu/Qwen3.8-Flash-Next-MLX-Serve-iQ-MLX-4.7bpw
+      api_base: http://192.168.4.12:11234/v1
+      api_key: os.environ/MLX_EDGE_B_API_KEY
+
+  # --- Inkling 2 Mini, 8-bit -------------------------------------------------
+  - model_name: inkling-2-mini
+    litellm_params:
+      model: openai/ddalcu/Inkling-2-Mini-MLX-8bit
+      api_base: http://192.168.4.11:11234/v1
+      api_key: os.environ/MLX_EDGE_A_API_KEY
+
+  - model_name: inkling-2-mini
+    litellm_params:
+      model: openai/ddalcu/Inkling-2-Mini-MLX-8bit
+      api_base: http://192.168.4.12:11234/v1
+      api_key: os.environ/MLX_EDGE_B_API_KEY
+
+  # --- Inkling Small, 2-bit --------------------------------------------------
+  # Text-only: the Studios report no `vision` capability for this one.
+  - model_name: inkling-small-2bit
+    litellm_params:
+      model: openai/mlx-community/Inkling-Small-mlx-2bit
+      api_base: http://192.168.4.11:11234/v1
+      api_key: os.environ/MLX_EDGE_A_API_KEY
+
+  - model_name: inkling-small-2bit
+    litellm_params:
+      model: openai/mlx-community/Inkling-Small-mlx-2bit
+      api_base: http://192.168.4.12:11234/v1
+      api_key: os.environ/MLX_EDGE_B_API_KEY
+
+litellm_settings:
+  # Local models on a 256 GB Studio are fast, but a model that is not resident
+  # has to load first, which can take minutes. Fail over rather than error.
+  num_retries: 2
+  request_timeout: 3600
+  drop_params: true
+
+router_settings:
+  # Spread load across both Studios rather than always hitting the first.
+  routing_strategy: simple-shuffle
+  # Take a Studio out of rotation briefly after failures instead of hammering
+  # it, then let it back in.
+  allowed_fails: 2
+  cooldown_time: 30
+
+general_settings:
+  # Read from the environment so the key never lands in this file.
+  master_key: os.environ/LITELLM_MASTER_KEY
+
+  # Admin UI sign-in with UI_USERNAME/UI_PASSWORD is blocked, along with the
+  # master-key fallback that applies whenever UI_PASSWORD is unset — which is
+  # our case, so by default the master key *is* the UI password. With this on,
+  # the UI is reachable only by a database user's email and password.
+  #
+  # Scope, per litellm/proxy/auth/login_utils.py: this gates the UI login path
+  # (authenticate_user) only. API calls carrying `Authorization: Bearer
+  # <master_key>` never reach that function, so they keep working. That is the
+  # documented recovery route if UI sign-in is ever lost.
+  #
+  # Precondition: at least one user with an admin role AND a password must
+  # exist, or nobody can sign in at all. Verified before enabling:
+  # dmcteer@gmail.com with role proxy_admin has a password set.
+  disable_env_credential_login: true

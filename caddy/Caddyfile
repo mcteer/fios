@@ -1,0 +1,105 @@
+{
+	# The container is configured from this file, not at runtime, so the
+	# config API is not exposed.
+	admin off
+}
+
+# Plain HTTP on 9443, bound to every interface in the container and published
+# to the host, so any address on the LAN can reach it.
+#
+# 9443 is conventionally a TLS port. This stays HTTP until there is a domain
+# and a Cloudflare API token behind it — see "Enabling TLS" at the bottom.
+fios.mcteer.dev:9443 {
+	tls {
+		dns cloudflare {env.CLOUDFLARE_DNS_API_TOKEN}
+	}
+	encode gzip
+
+	# Video responses contain raw frames and PCM audio; the private adapter muxes them into MP4.
+	@video path /v1/video/*
+	handle @video {
+		request_body {
+			max_size 64MB
+		}
+		forward_auth litellm:4000 {
+			# /key/info does not recognize LiteLLM's master key; the authenticated
+			# catalog endpoint validates both master and virtual keys.
+			uri /v1/models
+		}
+		reverse_proxy media-adapter:8090 {
+			transport http {
+				response_header_timeout 300s
+				read_timeout 3600s
+			}
+		}
+	}
+
+	# MLX-Serve-native media APIs run on the 256 GB Studios, not the mini.
+	@media path /v1/images/* /v1/audio/* /v1/3d/*
+	handle @media {
+		request_body {
+			max_size 32MB
+		}
+		# Validate the caller's LiteLLM bearer key before forwarding to MLX-Serve.
+		forward_auth litellm:4000 {
+			# /key/info does not recognize LiteLLM's master key; the authenticated
+			# catalog endpoint validates both master and virtual keys.
+			uri /v1/models
+		}
+		reverse_proxy 192.168.4.11:11234 192.168.4.12:11234 {
+			lb_policy least_conn
+			health_uri /health
+			health_interval 10s
+			health_timeout 3s
+		}
+	}
+
+	# Keep the browser on HTTPS when the static Chat export requests its trailing slash.
+	redir /ui/chat /ui/chat/ 308
+
+	# Chat, Responses API, model aliases, and API-key enforcement.
+	handle {
+		reverse_proxy litellm:4000 {
+			header_up X-Forwarded-Proto https
+			# LiteLLM streams completions as server-sent events. Without this,
+			# Caddy buffers the whole response and streaming looks like a hang
+			# until the generation finishes.
+			flush_interval -1
+
+			# Generations against local models routinely run for many minutes,
+			# well past Caddy's default read timeout.
+			transport http {
+				dial_timeout             10s
+				response_header_timeout  300s
+				read_timeout             3600s
+				write_timeout            3600s
+			}
+		}
+	}
+}
+
+# ---------------------------------------------------------------------------
+# Enabling TLS
+#
+# The Cloudflare DNS module is compiled into this image (verify with
+# `docker compose exec caddy caddy list-modules | grep cloudflare`). To turn
+# on HTTPS, point a domain at this host through Cloudflare, put
+# CLOUDFLARE_DNS_API_TOKEN in .env, and replace the :9443 block above with:
+#
+#     lit.example.com {
+#         tls {
+#             dns cloudflare {env.CLOUDFLARE_DNS_API_TOKEN}
+#         }
+#         encode gzip
+#         reverse_proxy litellm:4000 {
+#             flush_interval -1
+#         }
+#     }
+#
+# DNS-01 is the only option here: this host answers on a private address, so
+# Let's Encrypt cannot reach it over HTTP-01 or TLS-ALPN-01.
+#
+# Set the Cloudflare record to DNS-only (grey cloud). If it is proxied, both
+# the ACME challenge and the API traffic itself go through Cloudflare, which
+# will impose its own body-size and idle-timeout limits on long generations.
+# ---------------------------------------------------------------------------

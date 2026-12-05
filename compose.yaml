@@ -1,0 +1,107 @@
+# fios — LiteLLM proxy behind a Cloudflare-DNS-enabled Caddy.
+#
+# One Compose project ("pod") on OrbStack's Docker engine. Caddy is the only
+# service published to the host; LiteLLM and Postgres stay on the internal
+# fios network and are reached by service name.
+name: fios
+
+services:
+  caddy:
+    # Built from ./caddy with the Cloudflare DNS module compiled in via xcaddy,
+    # because the stock Caddy image ships without any DNS provider module.
+    build: ./caddy
+    image: fios/caddy:cloudflare
+    restart: unless-stopped
+    ports:
+      # Published on every host interface, so any address on the LAN can reach
+      # it. OrbStack forwards published ports to * on macOS by default.
+      - "9443:9443"
+    environment:
+      # Only consumed by the TLS block in the Caddyfile. Empty is fine while
+      # the proxy runs in plain HTTP.
+      CLOUDFLARE_DNS_API_TOKEN: ${CLOUDFLARE_DNS_API_TOKEN:-${CLOUDFLARE_API_TOKEN:-}}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      litellm:
+        condition: service_healthy
+    networks: [fios]
+
+  litellm:
+    build:
+      context: ./litellm-source/litellm/ui/litellm-dashboard
+      dockerfile: Dockerfile.fios
+    image: fios/litellm:media-ui
+    restart: unless-stopped
+    # The image's entrypoint already invokes the proxy; these are its arguments.
+    command: ["--config", "/etc/litellm/config.yaml", "--port", "4000", "--num_workers", "1"]
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY in .env}
+      # Postgres backs keys, spend tracking and budgets. Without it those reset
+      # on every restart.
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      STORE_MODEL_IN_DB: "True"
+      # Referenced by litellm/config.yaml as os.environ/... . A .env file is
+      # only used to interpolate compose.yaml — it is NOT injected into the
+      # container on its own, so these have to be listed here or LiteLLM
+      # resolves them to nothing and every deployment fails auth.
+      MLX_EDGE_A_API_KEY: ${MLX_EDGE_A_API_KEY:?set MLX_EDGE_A_API_KEY in .env}
+      MLX_EDGE_B_API_KEY: ${MLX_EDGE_B_API_KEY:?set MLX_EDGE_B_API_KEY in .env}
+    volumes:
+      # Mount the DIRECTORY, not the single file. A file bind mount pins the
+      # inode present at container creation, so any editor that replaces
+      # config.yaml (new inode) leaves the container pointing at a dead file
+      # and LiteLLM starts with no config. A directory mount follows the
+      # directory, so replacing files inside it keeps working.
+      - ./litellm:/etc/litellm:ro
+    healthcheck:
+      # LiteLLM serves /health/liveness on the proxy port.
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:4000/health/liveness', timeout=5).status==200 else 1)\""]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [fios]
+
+  media-adapter:
+    build: ./media-adapter
+    image: fios/media-adapter:latest
+    restart: unless-stopped
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?set LITELLM_MASTER_KEY in .env}
+      FIOS_VIDEO_MODEL: ${FIOS_VIDEO_MODEL:-ddalcu/FastH3-Omni-MLX-Serve-8bit}
+      FIOS_MAX_CONCURRENT_JOBS: ${FIOS_MAX_CONCURRENT_JOBS:-1}
+      FIOS_INTERPOLATE_VIDEO: ${FIOS_INTERPOLATE_VIDEO:-1}
+      FIOS_TEMPORAL_SMOOTHING: ${FIOS_TEMPORAL_SMOOTHING:-1}
+      FIOS_VIDEO_OUTPUT_FPS: ${FIOS_VIDEO_OUTPUT_FPS:-48}
+    networks: [fios]
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks: [fios]
+
+networks:
+  fios:
+    name: fios
+
+volumes:
+  pgdata:
+  caddy-data:
+  caddy-config:
