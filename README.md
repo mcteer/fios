@@ -109,6 +109,8 @@ between them.
 | `fios-edge-a` | 192.168.4.11:11234 | M3 Ultra, 256 GB |
 | `fios-edge-b` | 192.168.4.12:11234 | M3 Ultra, 256 GB |
 
+Both Studios and `fios-core` run a local [`launchd` watchdog](docs/mlx-watchdog.md) for MLX-Serve. Each healthy 60-second check also refreshes the local MLX-Serve model catalog so new downloads can be advertised without a restart. The core host’s MLX-Serve listener remains loopback-only. The runbook records the deployed probe, restart policy, login requirements, and maintenance commands.
+
 Both have static addresses. mDNS (`.local`) does **not** resolve from inside
 the container — OrbStack's containers get no multicast DNS — so the IPs are
 hardcoded rather than using hostnames.
